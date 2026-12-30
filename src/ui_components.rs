@@ -286,6 +286,9 @@ pub enum HitTarget {
     StatusDetailsBtn,
     StatusGridBtn,
     StatusUpdateBtn,
+    UpdateDialogInstall,
+    UpdateDialogLater,
+    UpdateDialogBackdrop,
     // In-window popover
     PopoverItem(usize),
 }
@@ -759,6 +762,10 @@ pub struct LayoutCache {
     pub status_details_btn: Rect,
     pub status_grid_btn: Rect,
     pub status_update_btn: Rect,
+    pub update_dialog_rect: Rect,
+    pub update_dialog_install: Rect,
+    pub update_dialog_later: Rect,
+    pub update_dialog_close: Rect,
     pub popover_rect: Rect,
     pub popover_items: Vec<PopoverRow>,
 }
@@ -867,6 +874,7 @@ pub struct ExplorerUi {
     pub update_checking: bool,
     pub update_status_msg: Option<String>,
     pub update_ready_version: Option<String>,
+    pub update_dialog_version: Option<String>,
 
     pub layout: LayoutCache,
 }
@@ -986,6 +994,7 @@ impl ExplorerUi {
             update_checking: false,
             update_status_msg: None,
             update_ready_version: None,
+            update_dialog_version: None,
             layout: LayoutCache::default(),
         }
     }
@@ -1813,6 +1822,17 @@ impl ExplorerUi {
             l.quick_look_close = Rect::new(ql_x + ql_w - 38.0, ql_y + 10.0, 28.0, 28.0);
         }
 
+        if self.update_dialog_version.is_some() {
+            let uw = 420.0f32.min((width - 32.0).max(280.0));
+            let uh = 214.0f32;
+            let ux = ((width - uw) * 0.5).max(16.0);
+            let uy = ((height - uh) * 0.5).max(16.0);
+            l.update_dialog_rect = Rect::new(ux, uy, uw, uh);
+            l.update_dialog_close = Rect::new(ux + uw - 36.0, uy + 10.0, 26.0, 26.0);
+            l.update_dialog_install = Rect::new(ux + uw - 146.0, uy + uh - 44.0, 126.0, 32.0);
+            l.update_dialog_later = Rect::new(ux + uw - 252.0, uy + uh - 44.0, 96.0, 32.0);
+        }
+
         // Status bar
         l.status_rect = Rect::new(0.0, status_y, width, STATUS_BAR_H);
         l.status_grid_btn = Rect::new(width - 34.0, status_y + 3.0, 26.0, 22.0);
@@ -2420,6 +2440,19 @@ impl ExplorerUi {
     pub fn hit_test(&self, x: f32, y: f32) -> HitTarget {
         let l = &self.layout;
 
+        if self.update_dialog_version.is_some() {
+            if l.update_dialog_install.contains(x, y) {
+                return HitTarget::UpdateDialogInstall;
+            }
+            if l.update_dialog_later.contains(x, y) || l.update_dialog_close.contains(x, y) {
+                return HitTarget::UpdateDialogLater;
+            }
+            if !l.update_dialog_rect.contains(x, y) {
+                return HitTarget::UpdateDialogBackdrop;
+            }
+            return HitTarget::None;
+        }
+
         if self.quick_look.is_some() {
             if l.quick_look_close.contains(x, y) {
                 return HitTarget::QuickLookClose;
@@ -2710,6 +2743,9 @@ impl ExplorerUi {
         }
         if self.quick_look.is_some() {
             self.render_quick_look(surface, core);
+        }
+        if self.update_dialog_version.is_some() {
+            self.render_update_dialog(surface, core);
         }
         if self.dropdown != DropdownKind::None {
             self.render_popover(surface, core);
@@ -5116,6 +5152,144 @@ impl ExplorerUi {
             Rect::new(qr.x + 18.0, fy, qr.w - 36.0, 34.0).to_d2d(),
             TextStyle::Caption,
             p.text_secondary,
+            core,
+        );
+    }
+
+    fn render_update_dialog(&self, surface: &WindowSurface, core: &GraphicsCore) {
+        let Some(ref version) = self.update_dialog_version else {
+            return;
+        };
+        let p = self.palette;
+        let w = self.layout.width;
+        let h = surface.height_dip();
+
+        let scrim = windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 0.45,
+        };
+        surface.fill_rect(Rect::new(0.0, 0.0, w, h).to_d2d(), scrim);
+
+        let ur = self.layout.update_dialog_rect;
+        let cr = self.layout.update_dialog_close;
+        let btn_later = self.layout.update_dialog_later;
+        let btn_install = self.layout.update_dialog_install;
+
+        // Card drop shadow + Fluent 2 rounded surface
+        surface.fill_rounded_rect(
+            Rect::new(ur.x + 2.0, ur.y + 8.0, ur.w, ur.h).to_d2d(),
+            12.0,
+            p.shadow,
+        );
+        surface.fill_rounded_rect(ur.to_d2d(), 12.0, p.popover_bg);
+        surface.stroke_rounded_rect(ur.to_d2d(), 12.0, p.stroke_control, 1.0);
+
+        // Close X button
+        if self.hover == HitTarget::UpdateDialogLater && cr.w > 0.0 {
+            surface.fill_rounded_rect(cr.to_d2d(), 5.0, p.hover_bg);
+        }
+        surface.draw_text(glyph::CLOSE, cr.to_d2d(), TextStyle::Glyph10, p.text_secondary, core);
+
+        // Header icon badge + title + version pill
+        let badge = Rect::new(ur.x + 24.0, ur.y + 24.0, 38.0, 38.0);
+        surface.fill_rounded_rect(badge.to_d2d(), 9.0, p.accent_wash);
+        surface.stroke_rounded_rect(badge.to_d2d(), 9.0, p.accent, 1.0);
+        surface.draw_text(glyph::REFRESH, badge.to_d2d(), TextStyle::Glyph16, p.accent, core);
+
+        let title = t("Rustplorer Update Ready");
+        let title_x = ur.x + 74.0;
+        let title_w = (ur.right() - 48.0 - title_x).max(120.0);
+        surface.draw_text(
+            title,
+            Rect::new(title_x, ur.y + 22.0, title_w, 22.0).to_d2d(),
+            TextStyle::SemiBold,
+            p.text_primary,
+            core,
+        );
+
+        let ver_label = format!("v{}", version);
+        let vw = (core.measure_text_width(&ver_label, TextStyle::Caption) + 16.0).max(46.0);
+        let vpill = Rect::new(title_x, ur.y + 46.0, vw, 19.0);
+        surface.fill_rounded_rect(vpill.to_d2d(), 9.5, p.accent_wash);
+        surface.draw_text(
+            &ver_label,
+            Rect::new(vpill.x + 8.0, vpill.y, vw - 16.0, vpill.h).to_d2d(),
+            TextStyle::Caption,
+            p.accent,
+            core,
+        );
+
+        // Body message (wrapped cleanly)
+        surface.draw_text(
+            t("Open Rustplorer windows will close and restart to install this update."),
+            Rect::new(ur.x + 26.0, ur.y + 88.0, ur.w - 52.0, 52.0).to_d2d(),
+            TextStyle::BodyCenterWrap,
+            p.text_secondary,
+            core,
+        );
+
+        // Footer bar divider
+        let fy = ur.bottom() - 56.0;
+        surface.draw_line(ur.x + 1.0, fy, ur.right() - 1.0, fy, p.divider, 1.0);
+
+        // Secondary button: Later / Sonra
+        let later_hover = self.hover == HitTarget::UpdateDialogLater;
+        surface.fill_rounded_rect(
+            btn_later.to_d2d(),
+            6.0,
+            if later_hover { p.hover_bg } else { p.input_bg },
+        );
+        surface.stroke_rounded_rect(btn_later.to_d2d(), 6.0, p.stroke_control, 1.0);
+        let later_lbl = t("Later");
+        let lw = core.measure_text_width(later_lbl, TextStyle::SemiBold);
+        surface.draw_text(
+            later_lbl,
+            Rect::new(
+                btn_later.x + ((btn_later.w - lw) * 0.5).max(4.0),
+                btn_later.y,
+                btn_later.w,
+                btn_later.h,
+            )
+            .to_d2d(),
+            TextStyle::SemiBold,
+            p.text_primary,
+            core,
+        );
+
+        // Primary accent button: Update now / Şimdi Güncelle
+        let install_hover = self.hover == HitTarget::UpdateDialogInstall;
+        let btn_col = if install_hover {
+            windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F {
+                r: (p.accent.r * 1.12).min(1.0),
+                g: (p.accent.g * 1.12).min(1.0),
+                b: (p.accent.b * 1.12).min(1.0),
+                a: 1.0,
+            }
+        } else {
+            p.accent
+        };
+        surface.fill_rounded_rect(btn_install.to_d2d(), 6.0, btn_col);
+        let inst_lbl = t("Update now");
+        let iw = core.measure_text_width(inst_lbl, TextStyle::SemiBold);
+        let white = windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a: 1.0,
+        };
+        surface.draw_text(
+            inst_lbl,
+            Rect::new(
+                btn_install.x + ((btn_install.w - iw) * 0.5).max(4.0),
+                btn_install.y,
+                btn_install.w,
+                btn_install.h,
+            )
+            .to_d2d(),
+            TextStyle::SemiBold,
+            white,
             core,
         );
     }

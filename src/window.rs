@@ -27,12 +27,12 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW, GetClientRect,
-    GetMessageW, GetWindowLongPtrW, IsIconic, IsZoomed, LoadCursorW, MessageBoxW, PostQuitMessage,
+    GetMessageW, GetWindowLongPtrW, IsIconic, IsZoomed, LoadCursorW, PostQuitMessage,
     RegisterClassExW, SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos,
     ShowWindow, TranslateMessage, CREATESTRUCTW, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA,
     HICON, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTMAXBUTTON,
-    HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IDC_ARROW, IDC_SIZEWE, IDYES, MB_ICONINFORMATION,
-    MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MSG, NCCALCSIZE_PARAMS, SC_MAXIMIZE, SC_RESTORE,
+    HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IDC_ARROW, IDC_SIZEWE, MSG, NCCALCSIZE_PARAMS,
+    SC_MAXIMIZE, SC_RESTORE,
     SM_CXFRAME, SM_CXPADDEDBORDER, SM_CYFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, WA_INACTIVE, WM_ACTIVATE,
     WM_CHAR, WM_CLOSE, WM_COPYDATA, WM_DESTROY, WM_DPICHANGED, WM_KEYDOWN, WM_LBUTTONDBLCLK,
@@ -117,7 +117,7 @@ enum DeferredAction {
     OpenFolderOptions,
     OpenComputerManagement,
     OpenThisPcProperties,
-    PromptApplyUpdate { version: String, staged_dir: PathBuf },
+    ApplyStagedUpdate { staged_dir: PathBuf },
     DeletePaths { paths: Vec<PathBuf>, permanent: bool },
     RecycleUndo(Vec<PathBuf>),
     MoveBack(Vec<(PathBuf, PathBuf)>),
@@ -182,6 +182,17 @@ impl WindowController {
 
         unsafe {
             let _ = SetTimer(Some(hwnd), TIMER_CARET, 530, None);
+        }
+
+        if std::env::args().any(|a| a.eq_ignore_ascii_case("--just-updated")) {
+            ui.update_status_msg = Some(format!(
+                "{} (v{})",
+                crate::i18n::t("Updated"),
+                env!("CARGO_PKG_VERSION")
+            ));
+            unsafe {
+                let _ = SetTimer(Some(hwnd), TIMER_UPDATE_MSG, 5000, None);
+            }
         }
 
         let mut dir_watcher = DirWatcher::new();
@@ -346,13 +357,11 @@ impl WindowController {
             }
             self.render();
         }
-        if let Some((ver, dir)) = self.pending_update.clone() {
+        if let Some((ver, _dir)) = self.pending_update.clone() {
             if !self.update_prompted {
                 self.update_prompted = true;
-                self.deferred.push(DeferredAction::PromptApplyUpdate {
-                    version: ver,
-                    staged_dir: dir,
-                });
+                self.ui.update_dialog_version = Some(ver);
+                self.render();
             }
         }
         self.maybe_scan_network();
@@ -1316,6 +1325,16 @@ impl WindowController {
             HitTarget::QuickLookClose | HitTarget::QuickLookBackdrop => {
                 self.ui.quick_look = None;
             }
+            HitTarget::UpdateDialogLater | HitTarget::UpdateDialogBackdrop => {
+                self.ui.update_dialog_version = None;
+            }
+            HitTarget::UpdateDialogInstall => {
+                self.ui.update_dialog_version = None;
+                if let Some((_ver, dir)) = self.pending_update.clone() {
+                    self.deferred
+                        .push(DeferredAction::ApplyStagedUpdate { staged_dir: dir });
+                }
+            }
             HitTarget::Toolbar(action) => match action {
                 ToolbarAction::New => self.ui.dropdown = DropdownKind::NewMenu,
                 ToolbarAction::Cut => self.trigger_copy(true),
@@ -1619,12 +1638,9 @@ impl WindowController {
             HitTarget::StatusDetailsBtn => self.ui.set_view_mode(ViewMode::Details),
             HitTarget::StatusGridBtn => self.ui.set_view_mode(ViewMode::LargeIcons),
             HitTarget::StatusUpdateBtn => {
-                if let Some((ver, dir)) = self.pending_update.clone() {
+                if let Some((ver, _dir)) = self.pending_update.clone() {
                     self.update_prompted = true;
-                    self.deferred.push(DeferredAction::PromptApplyUpdate {
-                        version: ver,
-                        staged_dir: dir,
-                    });
+                    self.ui.update_dialog_version = Some(ver);
                 } else if !self.ui.update_checking {
                     self.ui.update_checking = true;
                     self.ui.update_status_msg =
@@ -2115,6 +2131,23 @@ impl WindowController {
             self.deferred.push(DeferredAction::QuitProcess);
             return true;
         }
+        if self.ui.update_dialog_version.is_some() {
+            if vk == VK_ESCAPE.0 {
+                self.ui.update_dialog_version = None;
+                self.render();
+                return true;
+            }
+            if vk == VK_RETURN.0 {
+                self.ui.update_dialog_version = None;
+                if let Some((_ver, dir)) = self.pending_update.clone() {
+                    self.deferred
+                        .push(DeferredAction::ApplyStagedUpdate { staged_dir: dir });
+                }
+                self.render();
+                return true;
+            }
+            return true;
+        }
         if self.ui.quick_look.is_some() {
             if vk == VK_ESCAPE.0 || vk == VK_SPACE.0 {
                 self.ui.quick_look = None;
@@ -2286,7 +2319,24 @@ impl WindowController {
             let count = self.ui.tab().entries.len();
             self.ui.tab_mut().selected = (0..count).collect();
         } else if vk == VK_SPACE.0 && !self.ui.tab().entries.is_empty() {
-            if self.ui.quick_look.is_some() {
+            if self.ui.update_dialog_version.is_some() {
+            if vk == VK_ESCAPE.0 {
+                self.ui.update_dialog_version = None;
+                self.render();
+                return true;
+            }
+            if vk == VK_RETURN.0 {
+                self.ui.update_dialog_version = None;
+                if let Some((_ver, dir)) = self.pending_update.clone() {
+                    self.deferred
+                        .push(DeferredAction::ApplyStagedUpdate { staged_dir: dir });
+                }
+                self.render();
+                return true;
+            }
+            return true;
+        }
+        if self.ui.quick_look.is_some() {
                 self.ui.quick_look = None;
             } else {
                 self.ui.open_quick_look();
@@ -2608,53 +2658,21 @@ fn execute_deferred(
             DeferredAction::OpenFolderOptions => open_folder_options(hwnd),
             DeferredAction::OpenComputerManagement => open_computer_management(hwnd),
             DeferredAction::OpenThisPcProperties => open_this_pc_properties(hwnd),
-            DeferredAction::PromptApplyUpdate {
-                version,
-                staged_dir,
-            } => {
-                let (title, body) = if crate::i18n::is_tr() {
-                    (
-                        "Rustplorer Güncellemesi Hazır".to_string(),
-                        format!(
-                            "Rustplorer v{} indirildi ve kurulmaya hazır.\n\n\
-                             Güncellemeyi yüklemek için açık Rustplorer pencereleri kapatılıp yeniden başlatılacak.\n\n\
-                             Şimdi güncellensin mi?",
-                            version
-                        ),
-                    )
-                } else {
-                    (
-                        "Rustplorer Update Ready".to_string(),
-                        format!(
-                            "Rustplorer v{} has been downloaded and is ready to install.\n\n\
-                             Open Rustplorer windows will close and restart to apply the update.\n\n\
-                             Update now?",
-                            version
-                        ),
-                    )
-                };
-                let title_w: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
-                let body_w: Vec<u16> = body.encode_utf16().chain(std::iter::once(0)).collect();
-                let resp = unsafe {
-                    MessageBoxW(
-                        Some(hwnd),
-                        windows::core::PCWSTR(body_w.as_ptr()),
-                        windows::core::PCWSTR(title_w.as_ptr()),
-                        MB_YESNO | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST,
-                    )
-                };
-                if resp == IDYES {
-                    let reopen_dir = ctrl_rc.try_borrow().ok().and_then(|c| {
-                        if c.standby_hidden {
-                            None
-                        } else {
-                            c.ui.tab().location.as_dir().map(|p| p.to_path_buf())
+            DeferredAction::ApplyStagedUpdate { staged_dir } => {
+                let reopen_arg = ctrl_rc.try_borrow().ok().and_then(|c| {
+                    match &c.ui.tab().location {
+                        Location::Directory(p) => Some(p.to_string_lossy().to_string()),
+                        Location::ThisPc => {
+                            Some("shell:::{20D04FE0-3AEA-1069-A2D8-08002B30309D}".to_string())
                         }
-                    });
-                    if launch_staged_update_and_restart(&staged_dir, reopen_dir.as_deref()) {
-                        unsafe {
-                            let _ = DestroyWindow(hwnd);
-                        }
+                        Location::Gallery => Some("gallery".to_string()),
+                        Location::Network => Some("network".to_string()),
+                        _ => None,
+                    }
+                });
+                if launch_staged_update_and_restart(&staged_dir, true, reopen_arg.as_deref()) {
+                    unsafe {
+                        let _ = DestroyWindow(hwnd);
                     }
                 }
             }
@@ -3497,16 +3515,12 @@ unsafe extern "system" fn main_wndproc(
                                 crate::i18n::t("Update ready"),
                                 version
                             ));
-                            c.pending_update = Some((version.clone(), staged_dir.clone()));
+                            c.pending_update = Some((version.clone(), staged_dir));
                             if !c.standby_hidden || manual {
                                 c.update_prompted = true;
-                                c.deferred.push(DeferredAction::PromptApplyUpdate {
-                                    version,
-                                    staged_dir,
-                                });
+                                c.ui.update_dialog_version = Some(version);
                             }
                             c.render();
-                            deferred = c.take_deferred();
                         }
                         UpdateCheckOutcome::UpToDate { current, manual } => {
                             c.ui.update_checking = false;

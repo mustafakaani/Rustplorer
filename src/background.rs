@@ -723,7 +723,11 @@ pub fn spawn_update_check(hwnd: HWND, manual: bool) {
 
 /// Writes and launches a detached PowerShell script that waits for the current PID to exit,
 /// replaces the installed files from `staged_dir`, and restarts `Rustplorer.exe`.
-pub fn launch_staged_update_and_restart(staged_dir: &Path, reopen_dir: Option<&Path>) -> bool {
+pub fn launch_staged_update_and_restart(
+    staged_dir: &Path,
+    open_visible: bool,
+    reopen_arg: Option<&str>,
+) -> bool {
     let Ok(exe_path) = std::env::current_exe() else {
         return false;
     };
@@ -735,12 +739,19 @@ pub fn launch_staged_update_and_restart(staged_dir: &Path, reopen_dir: Option<&P
     let _ = fs::create_dir_all(&base_dir);
     let script_path = base_dir.join("apply_update.ps1");
 
-    let start_line = if let Some(dir) = reopen_dir {
-        format!(
-            "Start-Process -FilePath '{}' -ArgumentList @('{}')",
-            ps_escape_single(&exe_path.to_string_lossy()),
-            ps_escape_single(&dir.to_string_lossy())
-        )
+    let start_line = if open_visible {
+        if let Some(arg) = reopen_arg {
+            format!(
+                "Start-Process -FilePath '{}' -ArgumentList @('--just-updated', '{}')",
+                ps_escape_single(&exe_path.to_string_lossy()),
+                ps_escape_single(arg)
+            )
+        } else {
+            format!(
+                "Start-Process -FilePath '{}' -ArgumentList @('--just-updated')",
+                ps_escape_single(&exe_path.to_string_lossy())
+            )
+        }
     } else {
         format!(
             "Start-Process -FilePath '{}' -ArgumentList @('--background')",

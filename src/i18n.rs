@@ -277,6 +277,11 @@ pub fn t(en: &'static str) -> &'static str {
         "Up to date" => "Güncel",
         "Update check failed" => "Güncelleme kontrol edilemedi",
         "Update ready" => "Güncelleme hazır",
+        "Rustplorer Update Ready" => "Rustplorer Güncellemesi Hazır",
+        "Open Rustplorer windows will close and restart to install this update." => "Bu güncellemeyi yüklemek için açık Rustplorer pencereleri kapatılıp yeniden başlatılacak.",
+        "Update now" => "Şimdi Güncelle",
+        "Later" => "Sonra",
+        "Updated" => "Güncellendi",
 
         _ => en,
     }
