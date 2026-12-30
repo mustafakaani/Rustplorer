@@ -3263,7 +3263,7 @@ unsafe extern "system" fn main_wndproc(
         crate::delegate_com::WM_DELEGATE_OPEN => {
             if lparam.0 != 0 {
                 let path = *Box::from_raw(lparam.0 as *mut String);
-                let trimmed = path.trim();
+                let trimmed = path.trim_matches(|c| c == '\r' || c == '\n' || c == '"');
                 let lower = trimmed.to_ascii_lowercase();
                 // Pass through unknown system virtual shell CLSIDs (e.g. Control Panel, Fonts) to explorer.exe
                 if (lower.starts_with("::{") || lower.starts_with("shell:::{"))
@@ -3282,7 +3282,7 @@ unsafe extern "system" fn main_wndproc(
                 let parts: Vec<String> = if trimmed.is_empty() {
                     Vec::new()
                 } else {
-                    vec![path]
+                    vec![trimmed.to_string()]
                 };
                 let (loc, sel) = crate::parse_open_args(&parts);
                 if let Ok(mut c) = cloned.try_borrow_mut() {

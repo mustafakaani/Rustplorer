@@ -40,7 +40,7 @@ pub fn parse_open_args(args: &[String]) -> (Location, Option<PathBuf>) {
 
     let mut i = 0;
     while i < args.len() {
-        let raw = args[i].trim().trim_matches('"');
+        let raw = args[i].trim_matches(|c| c == '\r' || c == '\n' || c == '"');
         if raw.is_empty() || raw.starts_with("--") {
             i += 1;
             continue;
@@ -48,7 +48,7 @@ pub fn parse_open_args(args: &[String]) -> (Location, Option<PathBuf>) {
         let lower = raw.to_ascii_lowercase();
         if let Some(rest) = lower.strip_prefix("/select,") {
             let original = &raw[raw.len() - rest.len()..];
-            let target = PathBuf::from(original.trim().trim_matches('"'));
+            let target = PathBuf::from(original.trim_matches(|c| c == '\r' || c == '\n' || c == '"'));
             if let Some(parent) = target.parent() {
                 if parent.is_dir() {
                     return (Location::Directory(parent.to_path_buf()), Some(target));
@@ -58,7 +58,7 @@ pub fn parse_open_args(args: &[String]) -> (Location, Option<PathBuf>) {
                 return (Location::Directory(target), None);
             }
         } else if lower == "/select" && i + 1 < args.len() {
-            let target = PathBuf::from(args[i + 1].trim().trim_matches('"'));
+            let target = PathBuf::from(args[i + 1].trim_matches(|c| c == '\r' || c == '\n' || c == '"'));
             if let Some(parent) = target.parent() {
                 if parent.is_dir() {
                     return (Location::Directory(parent.to_path_buf()), Some(target));
