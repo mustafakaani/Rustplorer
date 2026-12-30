@@ -53,6 +53,10 @@ pub enum ContextMenuTarget {
         dir: PathBuf,
         new_templates: Vec<(String, String)>,
     },
+    ThisPc {
+        from_sidebar: bool,
+        expanded: bool,
+    },
     RecycleBinEmpty,
 }
 
@@ -84,6 +88,11 @@ pub enum ContextMenuAction {
     CopyAsPath,
     FormatDrive,
     EjectDrive,
+    ManageComputer,
+    ToggleThisPcExpand,
+    MapNetworkDrive,
+    DisconnectNetworkDrive,
+    AddNetworkLocation,
     EmptyRecycleBin,
     NewFolder,
     NewTextFile,
@@ -625,6 +634,76 @@ fn build_menu_layout(target: &ContextMenuTarget, width: f32) -> (Vec<StripButton
             y += 4.0;
 
             add_item(&mut rows, &mut y, glyph::DOCUMENT, t("Properties").into(), "Alt+Enter", ContextMenuAction::Properties);
+
+            y += 4.0;
+            rows.push(MenuRow::Divider { y: y - 2.0 });
+            y += 4.0;
+
+            add_item(&mut rows, &mut y, glyph::LIST_VIEW, t("Show more options").into(), "Shift+F10", ContextMenuAction::ShowMoreOptions);
+
+            (strip, rows, y + 6.0)
+        }
+        ContextMenuTarget::ThisPc {
+            from_sidebar,
+            expanded,
+        } => {
+            let actions = [
+                (glyph::REFRESH, t("Refresh"), ContextMenuAction::Refresh),
+                (glyph::SETTINGS, t("Manage"), ContextMenuAction::ManageComputer),
+                (glyph::INFO, t("Properties"), ContextMenuAction::Properties),
+            ];
+            let btn_w = (width - 20.0) / actions.len() as f32;
+            for (i, (g, tip, act)) in actions.into_iter().enumerate() {
+                strip.push(StripButton {
+                    rect: Rect::new(10.0 + i as f32 * btn_w, 6.0, btn_w - 2.0, 34.0),
+                    glyph: g,
+                    tooltip: tip,
+                    action: act,
+                });
+            }
+
+            let mut y = 60.0;
+            rows.push(MenuRow::Divider { y: y - 4.0 });
+
+            let add_item = |rows: &mut Vec<MenuRow>, y: &mut f32, g: &'static str, label: String, sc: &'static str, act: ContextMenuAction| {
+                rows.push(MenuRow::Item {
+                    rect: Rect::new(6.0, *y, width - 12.0, 31.0),
+                    glyph: g,
+                    icon_key: None,
+                    label,
+                    shortcut: sc,
+                    action: act,
+                });
+                *y += 32.0;
+            };
+
+            if *from_sidebar {
+                add_item(&mut rows, &mut y, glyph::FOLDER, t("Open").into(), "Enter", ContextMenuAction::Open);
+                let (exp_glyph, exp_label) = if *expanded {
+                    (glyph::CHEVRON_UP, t("Collapse"))
+                } else {
+                    (glyph::CHEVRON_DOWN, t("Expand"))
+                };
+                add_item(&mut rows, &mut y, exp_glyph, exp_label.into(), "", ContextMenuAction::ToggleThisPcExpand);
+                add_item(&mut rows, &mut y, glyph::ADD, t("Open in new tab").into(), "", ContextMenuAction::OpenInNewTab);
+                add_item(&mut rows, &mut y, glyph::NEW_WINDOW, t("Open in new window").into(), "", ContextMenuAction::OpenInNewWindow);
+
+                y += 4.0;
+                rows.push(MenuRow::Divider { y: y - 2.0 });
+                y += 4.0;
+            }
+
+            add_item(&mut rows, &mut y, glyph::SETTINGS, t("Manage").into(), "", ContextMenuAction::ManageComputer);
+            add_item(&mut rows, &mut y, glyph::MAP_DRIVE, t("Map network drive").into(), "", ContextMenuAction::MapNetworkDrive);
+            add_item(&mut rows, &mut y, glyph::DISCONNECT, t("Disconnect network drive").into(), "", ContextMenuAction::DisconnectNetworkDrive);
+            add_item(&mut rows, &mut y, glyph::LINK, t("Add network location").into(), "", ContextMenuAction::AddNetworkLocation);
+
+            y += 4.0;
+            rows.push(MenuRow::Divider { y: y - 2.0 });
+            y += 4.0;
+
+            add_item(&mut rows, &mut y, glyph::REFRESH, t("Refresh").into(), "F5", ContextMenuAction::Refresh);
+            add_item(&mut rows, &mut y, glyph::INFO, t("Properties").into(), "Alt+Enter", ContextMenuAction::Properties);
 
             y += 4.0;
             rows.push(MenuRow::Divider { y: y - 2.0 });

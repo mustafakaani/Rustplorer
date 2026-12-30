@@ -63,8 +63,9 @@ use crate::shell_integration::{
     add_network_location_wizard, compress_to_zip, copy_or_move_paths, delete_paths,
     disconnect_network_drive_dialog, eject_drive, extract_archive, format_drive_dialog,
     get_clipboard_text, launch_new_shortcut_wizard, map_network_drive_dialog,
-    open_advanced_sharing_settings, open_folder_options, open_in_terminal, open_in_vscode,
-    open_network_and_sharing_center, open_path, open_shell_pidl, open_with_dialog,
+    open_advanced_sharing_settings, open_computer_management, open_folder_options,
+    open_in_terminal, open_in_vscode, open_network_and_sharing_center, open_path,
+    open_shell_pidl, open_this_pc_properties, open_with_dialog,
     paste_clipboard_files, set_clipboard_files, set_clipboard_text, share_paths,
     empty_recycle_bin, show_native_shell_context_menu, show_native_shell_context_menu_pidl,
     show_properties, start_ole_file_drag, DragHoverPayload, DropPayload,
@@ -108,6 +109,8 @@ enum DeferredAction {
     OpenNetworkSharingCenter,
     OpenAdvancedSharingSettings,
     OpenFolderOptions,
+    OpenComputerManagement,
+    OpenThisPcProperties,
     DeletePaths { paths: Vec<PathBuf>, permanent: bool },
     RecycleUndo(Vec<PathBuf>),
     MoveBack(Vec<(PathBuf, PathBuf)>),
@@ -761,6 +764,9 @@ impl WindowController {
                 ContextMenuTarget::Drive { root, .. } => {
                     self.ui.navigate_active(Location::Directory(root));
                 }
+                ContextMenuTarget::ThisPc { .. } => {
+                    self.ui.navigate_active(Location::ThisPc);
+                }
                 _ => {}
             },
             ContextMenuAction::OpenWith => {
@@ -775,6 +781,7 @@ impl WindowController {
                 ContextMenuTarget::Drive { root, .. } => {
                     self.ui.new_tab(Location::Directory(root))
                 }
+                ContextMenuTarget::ThisPc { .. } => self.ui.new_tab(Location::ThisPc),
                 _ => {}
             },
             ContextMenuAction::OpenInNewWindow => match res.target {
@@ -783,6 +790,11 @@ impl WindowController {
                 }
                 ContextMenuTarget::Drive { root, .. } => {
                     self.deferred.push(DeferredAction::OpenInNewWindow(root));
+                }
+                ContextMenuTarget::ThisPc { .. } => {
+                    self.deferred.push(DeferredAction::OpenInNewWindow(PathBuf::from(
+                        "shell:::{20D04FE0-3AEA-1069-A2D8-08002B30309D}",
+                    )));
                 }
                 _ => {}
             },
@@ -850,6 +862,7 @@ impl WindowController {
                 }
                 ContextMenuTarget::Tag { .. }
                 | ContextMenuTarget::AddTag { .. }
+                | ContextMenuTarget::ThisPc { .. }
                 | ContextMenuTarget::RecycleBinEmpty => {}
             },
             ContextMenuAction::OpenInVsCode => match res.target {
@@ -864,6 +877,7 @@ impl WindowController {
                 }
                 ContextMenuTarget::Tag { .. }
                 | ContextMenuTarget::AddTag { .. }
+                | ContextMenuTarget::ThisPc { .. }
                 | ContextMenuTarget::RecycleBinEmpty => {}
             },
             ContextMenuAction::ExtractHere => {
@@ -897,6 +911,21 @@ impl WindowController {
                     self.deferred.push(DeferredAction::EjectDrive(letter));
                 }
             }
+            ContextMenuAction::ManageComputer => {
+                self.deferred.push(DeferredAction::OpenComputerManagement);
+            }
+            ContextMenuAction::ToggleThisPcExpand => {
+                self.ui.this_pc_expanded = !self.ui.this_pc_expanded;
+            }
+            ContextMenuAction::MapNetworkDrive => {
+                self.deferred.push(DeferredAction::MapNetworkDrive);
+            }
+            ContextMenuAction::DisconnectNetworkDrive => {
+                self.deferred.push(DeferredAction::DisconnectNetworkDrive);
+            }
+            ContextMenuAction::AddNetworkLocation => {
+                self.deferred.push(DeferredAction::AddNetworkLocation);
+            }
             ContextMenuAction::EmptyRecycleBin => {
                 self.deferred.push(DeferredAction::EmptyRecycleBin);
             }
@@ -918,6 +947,7 @@ impl WindowController {
                 ContextMenuTarget::EmptySpace { .. } => self.trigger_copy_as_path(),
                 ContextMenuTarget::Tag { .. }
                 | ContextMenuTarget::AddTag { .. }
+                | ContextMenuTarget::ThisPc { .. }
                 | ContextMenuTarget::RecycleBinEmpty => {}
             },
             ContextMenuAction::NewFolder => self.trigger_new_folder(),
@@ -929,16 +959,21 @@ impl WindowController {
                 self.maybe_scan_network();
             }
             ContextMenuAction::Properties => {
-                let p = match res.target {
-                    ContextMenuTarget::Item { path, .. } => Some(path),
-                    ContextMenuTarget::Drive { root, .. } => Some(root),
-                    ContextMenuTarget::EmptySpace { dir, .. } => Some(dir),
-                    ContextMenuTarget::Tag { .. }
-                    | ContextMenuTarget::AddTag { .. }
-                    | ContextMenuTarget::RecycleBinEmpty => None,
-                };
-                if let Some(path) = p {
-                    self.deferred.push(DeferredAction::ShowProperties(path));
+                if matches!(res.target, ContextMenuTarget::ThisPc { .. }) {
+                    self.deferred.push(DeferredAction::OpenThisPcProperties);
+                } else {
+                    let p = match res.target {
+                        ContextMenuTarget::Item { path, .. } => Some(path),
+                        ContextMenuTarget::Drive { root, .. } => Some(root),
+                        ContextMenuTarget::EmptySpace { dir, .. } => Some(dir),
+                        ContextMenuTarget::Tag { .. }
+                        | ContextMenuTarget::AddTag { .. }
+                        | ContextMenuTarget::ThisPc { .. }
+                        | ContextMenuTarget::RecycleBinEmpty => None,
+                    };
+                    if let Some(path) = p {
+                        self.deferred.push(DeferredAction::ShowProperties(path));
+                    }
                 }
             }
             ContextMenuAction::ShowMoreOptions => {
@@ -946,6 +981,9 @@ impl WindowController {
                     ContextMenuTarget::Item { path, .. } => Some(path),
                     ContextMenuTarget::Drive { root, .. } => Some(root),
                     ContextMenuTarget::EmptySpace { dir, .. } => Some(dir),
+                    ContextMenuTarget::ThisPc { .. } => {
+                        Some(PathBuf::from("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"))
+                    }
                     ContextMenuTarget::Tag { .. }
                     | ContextMenuTarget::AddTag { .. }
                     | ContextMenuTarget::RecycleBinEmpty => None,
@@ -1720,6 +1758,15 @@ impl WindowController {
                         screen_x: pt.x,
                         screen_y: pt.y,
                     });
+                } else if matches!(self.ui.tab().location, Location::ThisPc) {
+                    self.deferred.push(DeferredAction::ShowAcrylicMenu {
+                        target: ContextMenuTarget::ThisPc {
+                            from_sidebar: false,
+                            expanded: self.ui.this_pc_expanded,
+                        },
+                        screen_x: pt.x,
+                        screen_y: pt.y,
+                    });
                 } else if matches!(
                     &self.ui.tab().location,
                     Location::ShellFolder { display_name, .. } if display_name == crate::i18n::t("Recycle Bin")
@@ -1812,6 +1859,10 @@ impl WindowController {
                             ContextMenuTarget::Tag { tag_id, color }
                         })
                     }
+                    SidebarKey::ThisPc => Some(ContextMenuTarget::ThisPc {
+                        from_sidebar: true,
+                        expanded: self.ui.this_pc_expanded,
+                    }),
                     SidebarKey::Drive(i) => self.ui.drives.get(i).map(|d| {
                         ContextMenuTarget::Drive {
                             root: d.root.clone(),
@@ -2096,16 +2147,24 @@ impl WindowController {
                         return true;
                     }
                 }
+                self.deferred.push(DeferredAction::OpenThisPcProperties);
+                return true;
             }
             self.trigger_properties();
         } else if shift && vk == VK_F10.0 {
-            let target = self
-                .ui
-                .tab()
-                .selected_paths()
-                .into_iter()
-                .next()
-                .or_else(|| self.ui.tab().location.as_dir().map(|p| p.to_path_buf()));
+            let target = if matches!(self.ui.tab().location, Location::ThisPc) {
+                self.ui
+                    .selected_drive
+                    .and_then(|i| self.ui.drives.get(i).map(|d| d.root.clone()))
+                    .or_else(|| Some(PathBuf::from("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}")))
+            } else {
+                self.ui
+                    .tab()
+                    .selected_paths()
+                    .into_iter()
+                    .next()
+                    .or_else(|| self.ui.tab().location.as_dir().map(|p| p.to_path_buf()))
+            };
             if let Some(path) = target {
                 let mut pt = POINT { x: 160, y: 160 };
                 unsafe {
@@ -2455,6 +2514,8 @@ fn execute_deferred(
             DeferredAction::OpenNetworkSharingCenter => open_network_and_sharing_center(hwnd),
             DeferredAction::OpenAdvancedSharingSettings => open_advanced_sharing_settings(hwnd),
             DeferredAction::OpenFolderOptions => open_folder_options(hwnd),
+            DeferredAction::OpenComputerManagement => open_computer_management(hwnd),
+            DeferredAction::OpenThisPcProperties => open_this_pc_properties(hwnd),
             DeferredAction::DeletePaths { paths, permanent } => {
                 if delete_paths(hwnd, &paths, permanent) {
                     if let Ok(mut c) = ctrl_rc.try_borrow_mut() {

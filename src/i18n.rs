@@ -269,6 +269,9 @@ pub fn t(en: &'static str) -> &'static str {
         "Gray" => "Gri",
         "Recycle Bin" => "Geri Dönüşüm Kutusu",
         "Empty Recycle Bin" => "Geri Dönüşüm Kutusunu Boşalt",
+        "Manage" => "Yönet",
+        "Expand" => "Genişlet",
+        "Collapse" => "Daralt",
 
         _ => en,
     }

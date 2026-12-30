@@ -502,6 +502,37 @@ pub fn open_network_settings(hwnd: HWND) {
     }
 }
 
+/// Opens Windows Computer Management (`compmgmt.msc`).
+pub fn open_computer_management(hwnd: HWND) {
+    let mut sei = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        hwnd,
+        lpVerb: w!("open"),
+        lpFile: w!("compmgmt.msc"),
+        lpParameters: w!("/s"),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    unsafe {
+        let _ = ShellExecuteExW(&mut sei);
+    }
+}
+
+/// Opens Windows System > About settings (modern This PC Properties).
+pub fn open_this_pc_properties(hwnd: HWND) {
+    let mut sei = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        hwnd,
+        lpVerb: w!("open"),
+        lpFile: w!("ms-settings:about"),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    unsafe {
+        let _ = ShellExecuteExW(&mut sei);
+    }
+}
+
 /// Opens a file inside a Shell namespace (e.g. MTP/PTP phone) using its absolute `ITEMIDLIST`.
 pub fn open_shell_pidl(hwnd: HWND, pidl_bytes: &[u8]) {
     if pidl_bytes.is_empty() {
