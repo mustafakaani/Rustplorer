@@ -804,6 +804,7 @@ pub struct ExplorerUi {
     pub tabs: Vec<TabState>,
     pub active_tab: usize,
     pub dual_pane: bool,
+    pub pane2_focused: bool,
     pub secondary_tab: TabState,
     pub dual_split_ratio: f32,
     pub resizing_dual_split: bool,
@@ -933,6 +934,7 @@ impl ExplorerUi {
             tabs: vec![first_tab],
             active_tab: 0,
             dual_pane: false,
+            pane2_focused: false,
             secondary_tab,
             dual_split_ratio: 0.5,
             resizing_dual_split: false,
@@ -1124,6 +1126,7 @@ impl ExplorerUi {
         self.tab_pan_moved = false;
         self.tab_pan_click_idx = None;
         self.dual_pane = false;
+        self.pane2_focused = false;
         self.quick_look = None;
         self.dropdown = DropdownKind::None;
         self.focused_input = FocusedInput::None;
@@ -1142,6 +1145,7 @@ impl ExplorerUi {
 
     pub fn toggle_dual_pane(&mut self) {
         self.dual_pane = !self.dual_pane;
+        self.pane2_focused = false;
         if self.dual_pane {
             let loc = self.tab().location.clone();
             self.secondary_tab = TabState::new(loc, self.explorer_settings, &self.folder_views);
@@ -1563,9 +1567,22 @@ impl ExplorerUi {
         let cmd_y = TAB_BAR_H + NAV_BAR_H;
         let tb_y = cmd_y + 5.0;
         let tb_h = 32.0;
-        let has_sel = !self.tab().selected.is_empty();
-        let has_one_sel = self.tab().selected.len() == 1;
-        let is_dir = self.tab().location.as_dir().is_some();
+        let p2_active = self.dual_pane && self.pane2_focused;
+        let has_sel = if p2_active {
+            !self.secondary_tab.selected.is_empty()
+        } else {
+            !self.tab().selected.is_empty()
+        };
+        let has_one_sel = if p2_active {
+            self.secondary_tab.selected.len() == 1
+        } else {
+            self.tab().selected.len() == 1
+        };
+        let is_dir = if p2_active {
+            self.secondary_tab.location.as_dir().is_some()
+        } else {
+            self.tab().location.as_dir().is_some()
+        };
         let can_paste = is_dir && has_clipboard_files();
 
         let mut tx = 10.0;
@@ -4931,6 +4948,10 @@ impl ExplorerUi {
         // Header strip
         surface.fill_rect(hdr.to_d2d(), p.command_bar_bg);
         surface.draw_line(hdr.x, hdr.bottom(), hdr.right(), hdr.bottom(), p.divider, 1.0);
+        if self.pane2_focused {
+            surface.draw_line(hdr.x, hdr.y + 0.5, hdr.right(), hdr.y + 0.5, p.accent, 2.0);
+            surface.stroke_rounded_rect(pr.to_d2d(), 0.0, p.accent, 1.0);
+        }
 
         let can_up = self.secondary_tab.location.parent().is_some();
         if can_up && self.hover == HitTarget::Pane2Up {

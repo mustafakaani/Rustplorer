@@ -540,24 +540,48 @@ impl WindowController {
         }
     }
 
+    fn focused_pane_dir(&self) -> Option<PathBuf> {
+        if self.ui.dual_pane && self.ui.pane2_focused {
+            self.ui.secondary_tab.location.as_dir().map(|p| p.to_path_buf())
+        } else {
+            self.ui.tab().location.as_dir().map(|p| p.to_path_buf())
+        }
+    }
+
+    fn focused_pane_selected_paths(&self) -> Vec<PathBuf> {
+        if self.ui.dual_pane && self.ui.pane2_focused {
+            self.ui.secondary_tab.selected_paths()
+        } else {
+            self.ui.tab().selected_paths()
+        }
+    }
+
     fn trigger_new_folder(&mut self) {
-        if let Some(dir) = self.ui.tab().location.as_dir().map(|p| p.to_path_buf()) {
+        if let Some(dir) = self.focused_pane_dir() {
             if let Ok(created) = create_new_folder(&dir) {
-                self.select_and_rename_created(created);
+                if self.ui.dual_pane && self.ui.pane2_focused {
+                    self.ui.refresh_all();
+                } else {
+                    self.select_and_rename_created(created);
+                }
             }
         }
     }
 
     fn trigger_new_text_file(&mut self) {
-        if let Some(dir) = self.ui.tab().location.as_dir().map(|p| p.to_path_buf()) {
+        if let Some(dir) = self.focused_pane_dir() {
             if let Ok(created) = create_new_text_file(&dir) {
-                self.select_and_rename_created(created);
+                if self.ui.dual_pane && self.ui.pane2_focused {
+                    self.ui.refresh_all();
+                } else {
+                    self.select_and_rename_created(created);
+                }
             }
         }
     }
 
     fn trigger_new_from_template(&mut self, idx: usize) {
-        let Some(dir) = self.ui.tab().location.as_dir().map(|p| p.to_path_buf()) else {
+        let Some(dir) = self.focused_pane_dir() else {
             return;
         };
         let Some(tpl) = self.ui.new_templates.get(idx).cloned() else {
@@ -568,12 +592,16 @@ impl WindowController {
             return;
         }
         if let Ok(Some(created)) = create_from_template(&dir, &tpl) {
-            self.select_and_rename_created(created);
+            if self.ui.dual_pane && self.ui.pane2_focused {
+                self.ui.refresh_all();
+            } else {
+                self.select_and_rename_created(created);
+            }
         }
     }
 
     fn trigger_copy(&mut self, is_cut: bool) {
-        let paths = self.ui.tab().selected_paths();
+        let paths = self.focused_pane_selected_paths();
         if paths.is_empty() {
             return;
         }
@@ -586,7 +614,7 @@ impl WindowController {
     }
 
     fn trigger_copy_as_path(&mut self) {
-        let paths = self.ui.tab().selected_paths();
+        let paths = self.focused_pane_selected_paths();
         if paths.is_empty() {
             return;
         }
@@ -599,19 +627,32 @@ impl WindowController {
     }
 
     fn trigger_paste(&mut self) {
-        if let Some(dir) = self.ui.tab().location.as_dir().map(|p| p.to_path_buf()) {
+        if let Some(dir) = self.focused_pane_dir() {
             self.deferred.push(DeferredAction::PasteFiles(dir));
         }
     }
 
     fn trigger_delete(&mut self, permanent: bool) {
-        let paths = self.ui.tab().selected_paths();
+        let paths = self.focused_pane_selected_paths();
         if !paths.is_empty() {
             self.deferred.push(DeferredAction::DeletePaths { paths, permanent });
         }
     }
 
     fn trigger_properties(&mut self) {
+        if self.ui.dual_pane && self.ui.pane2_focused {
+            let target = self
+                .ui
+                .secondary_tab
+                .selected_paths()
+                .into_iter()
+                .next()
+                .or_else(|| self.ui.secondary_tab.location.as_dir().map(|p| p.to_path_buf()));
+            if let Some(path) = target {
+                self.deferred.push(DeferredAction::ShowProperties(path));
+            }
+            return;
+        }
         if matches!(self.ui.tab().location, Location::ThisPc) {
             if let Some(i) = self.ui.selected_drive {
                 if let Some(d) = self.ui.drives.get(i) {
@@ -787,7 +828,7 @@ impl WindowController {
             ContextMenuAction::Paste => self.trigger_paste(),
             ContextMenuAction::Rename => self.ui.begin_rename(),
             ContextMenuAction::Share => {
-                let paths = self.ui.tab().selected_paths();
+                let paths = self.focused_pane_selected_paths();
                 if !paths.is_empty() {
                     self.deferred.push(DeferredAction::SharePaths(paths));
                 }
@@ -796,7 +837,11 @@ impl WindowController {
             ContextMenuAction::Open => match res.target {
                 ContextMenuTarget::Item { path, is_dir, .. } => {
                     if is_dir {
-                        self.ui.navigate_active(Location::Directory(path));
+                        if self.ui.dual_pane && self.ui.pane2_focused {
+                            self.ui.navigate_secondary(Location::Directory(path));
+                        } else {
+                            self.ui.navigate_active(Location::Directory(path));
+                        }
                     } else {
                         self.deferred.push(DeferredAction::OpenPath(path));
                     }
@@ -1215,6 +1260,7 @@ impl WindowController {
                 }
             }
             HitTarget::Tab(i) => {
+                self.ui.pane2_focused = false;
                 if self.ui.layout.tab_max_first > 0 {
                     self.ui.tab_pan_active = true;
                     self.ui.tab_pan_start_x = x;
@@ -1288,16 +1334,35 @@ impl WindowController {
                 }
             }
             HitTarget::Pane2Up => {
+                self.ui.pane2_focused = true;
                 if let Some(parent) = self.ui.secondary_tab.location.parent() {
                     self.ui.navigate_secondary(parent);
                 }
             }
             HitTarget::Pane2Item(idx) => {
-                self.ui.secondary_tab.selected.clear();
-                self.ui.secondary_tab.selected.insert(idx);
+                self.ui.pane2_focused = true;
+                let ctrl = Self::key_down(VK_CONTROL.0);
+                if ctrl {
+                    if self.ui.secondary_tab.selected.contains(&idx) {
+                        self.ui.secondary_tab.selected.remove(&idx);
+                    } else {
+                        self.ui.secondary_tab.selected.insert(idx);
+                    }
+                } else if !self.ui.secondary_tab.selected.contains(&idx) {
+                    self.ui.secondary_tab.selected.clear();
+                    self.ui.secondary_tab.selected.insert(idx);
+                }
                 self.ui.secondary_tab.focused_idx = Some(idx);
+                let paths = self.ui.secondary_tab.selected_paths();
+                if !paths.is_empty() {
+                    self.pending_drag = Some((x, y, paths));
+                    unsafe {
+                        SetCapture(self.hwnd);
+                    }
+                }
             }
             HitTarget::Pane2Area => {
+                self.ui.pane2_focused = true;
                 self.ui.secondary_tab.selected.clear();
                 self.ui.secondary_tab.focused_idx = None;
             }
@@ -1342,7 +1407,7 @@ impl WindowController {
                 ToolbarAction::Paste => self.trigger_paste(),
                 ToolbarAction::Rename => self.ui.begin_rename(),
                 ToolbarAction::Share => {
-                    let paths = self.ui.tab().selected_paths();
+                    let paths = self.focused_pane_selected_paths();
                     if !paths.is_empty() {
                         self.deferred.push(DeferredAction::SharePaths(paths));
                     }
@@ -1370,7 +1435,9 @@ impl WindowController {
             HitTarget::SidebarChevron(path) => {
                 self.ui.toggle_sidebar_dir(&path);
             }
-            HitTarget::Sidebar(key) => match key {
+            HitTarget::Sidebar(key) => {
+                self.ui.pane2_focused = false;
+                match key {
                 SidebarKey::Home => self.ui.navigate_active(Location::Home),
                 SidebarKey::Gallery => self.ui.navigate_active(Location::Gallery),
                 SidebarKey::QuickAccessItem(i) => {
@@ -1439,7 +1506,8 @@ impl WindowController {
                         });
                     }
                 }
-            },
+            }
+            }
             HitTarget::ColResize(idx) => {
                 self.ui.resizing_col = Some((idx, x, self.ui.col_widths[idx]));
                 unsafe {
@@ -1578,6 +1646,7 @@ impl WindowController {
                 self.deferred.push(DeferredAction::OpenNetworkSharingCenter);
             }
             HitTarget::FileItem(i) => {
+                self.ui.pane2_focused = false;
                 let ctrl = Self::key_down(VK_CONTROL.0);
                 let shift = Self::key_down(VK_SHIFT.0);
                 if shift {
@@ -1623,6 +1692,7 @@ impl WindowController {
                 }
             }
             HitTarget::ContentEmpty => {
+                self.ui.pane2_focused = false;
                 self.ui.selected_drive = None;
                 self.ui.selected_portable = None;
                 if matches!(self.ui.tab().location, Location::Directory(_)) {
@@ -1758,6 +1828,7 @@ impl WindowController {
 
         match target_hit {
             HitTarget::FileItem(i) => {
+                self.ui.pane2_focused = false;
                 if !self.ui.tab().selected.contains(&i) {
                     self.ui.tab_mut().selected.clear();
                     self.ui.tab_mut().selected.insert(i);
@@ -1849,7 +1920,73 @@ impl WindowController {
                     });
                 }
             }
+            HitTarget::Pane2Item(i) => {
+                self.ui.pane2_focused = true;
+                if !self.ui.secondary_tab.selected.contains(&i) {
+                    self.ui.secondary_tab.selected.clear();
+                    self.ui.secondary_tab.selected.insert(i);
+                    self.ui.secondary_tab.focused_idx = Some(i);
+                    self.render();
+                }
+                if let Some(entry) = self.ui.secondary_tab.entries.get(i) {
+                    if let Some(pidl) = entry.shell_pidl.clone() {
+                        self.deferred.push(DeferredAction::ShowNativeMenuPidl {
+                            pidl,
+                            screen_x: pt.x,
+                            screen_y: pt.y,
+                        });
+                    } else {
+                        let is_pinned = self.ui.is_pinned(&entry.path);
+                        let is_favorite = self.ui.is_favorite(&entry.path);
+                        let tags = self
+                            .ui
+                            .tag_store
+                            .tags
+                            .iter()
+                            .map(|t| {
+                                (
+                                    t.id,
+                                    t.color,
+                                    t.name.clone(),
+                                    self.ui.tag_store.has_tag(&entry.path, t.id),
+                                )
+                            })
+                            .collect();
+                        self.deferred.push(DeferredAction::ShowAcrylicMenu {
+                            target: ContextMenuTarget::Item {
+                                path: entry.path.clone(),
+                                is_dir: entry.is_dir,
+                                is_pinned,
+                                is_favorite,
+                                tags,
+                            },
+                            screen_x: pt.x,
+                            screen_y: pt.y,
+                        });
+                    }
+                }
+            }
+            HitTarget::Pane2Area => {
+                self.ui.pane2_focused = true;
+                if let Some(dir) = self.ui.secondary_tab.location.as_dir() {
+                    let new_templates = self
+                        .ui
+                        .new_templates
+                        .iter()
+                        .map(|t| (t.label.clone(), t.icon_key.clone()))
+                        .collect();
+                    self.deferred.push(DeferredAction::ShowAcrylicMenu {
+                        target: ContextMenuTarget::EmptySpace {
+                            dir: dir.to_path_buf(),
+                            new_templates,
+                        },
+                        screen_x: pt.x,
+                        screen_y: pt.y,
+                    });
+                }
+            }
             HitTarget::ContentEmpty => {
+                self.ui.pane2_focused = false;
                 if let Some(dir) = self.ui.tab().location.as_dir() {
                     let new_templates = self
                         .ui
@@ -2311,32 +2448,25 @@ impl WindowController {
         } else if ctrl && vk == VK_Y.0 {
             self.trigger_redo();
         } else if ctrl && shift && vk == VK_A.0 {
-            self.ui.tab_mut().selected.clear();
-            self.ui.tab_mut().focused_idx = None;
+            if self.ui.dual_pane && self.ui.pane2_focused {
+                self.ui.secondary_tab.selected.clear();
+                self.ui.secondary_tab.focused_idx = None;
+            } else {
+                self.ui.tab_mut().selected.clear();
+                self.ui.tab_mut().focused_idx = None;
+            }
         } else if ctrl && vk == VK_V.0 {
             self.trigger_paste();
         } else if ctrl && vk == VK_A.0 {
-            let count = self.ui.tab().entries.len();
-            self.ui.tab_mut().selected = (0..count).collect();
+            if self.ui.dual_pane && self.ui.pane2_focused {
+                let count = self.ui.secondary_tab.entries.len();
+                self.ui.secondary_tab.selected = (0..count).collect();
+            } else {
+                let count = self.ui.tab().entries.len();
+                self.ui.tab_mut().selected = (0..count).collect();
+            }
         } else if vk == VK_SPACE.0 && !self.ui.tab().entries.is_empty() {
-            if self.ui.update_dialog_version.is_some() {
-            if vk == VK_ESCAPE.0 {
-                self.ui.update_dialog_version = None;
-                self.render();
-                return true;
-            }
-            if vk == VK_RETURN.0 {
-                self.ui.update_dialog_version = None;
-                if let Some((_ver, dir)) = self.pending_update.clone() {
-                    self.deferred
-                        .push(DeferredAction::ApplyStagedUpdate { staged_dir: dir });
-                }
-                self.render();
-                return true;
-            }
-            return true;
-        }
-        if self.ui.quick_look.is_some() {
+            if self.ui.quick_look.is_some() {
                 self.ui.quick_look = None;
             } else {
                 self.ui.open_quick_look();
@@ -2440,6 +2570,13 @@ impl WindowController {
                     }
                 }
             }
+            HitTarget::Pane2Item(i) => {
+                if let Some(entry) = self.ui.secondary_tab.entries.get(i).filter(|e| e.is_dir) {
+                    if let Some((_, rect)) = self.ui.layout.pane2_items.iter().find(|(idx, _)| *idx == i) {
+                        return Some((entry.path.clone(), *rect, entry.name.clone(), true));
+                    }
+                }
+            }
             HitTarget::Sidebar(ref key) => {
                 let rect = self
                     .ui
@@ -2484,6 +2621,16 @@ impl WindowController {
                 }
             }
             _ => {}
+        }
+        if self.ui.layout.pane2_rect.w > 0.0 && self.ui.layout.pane2_rect.contains(x, y) {
+            return self.ui.secondary_tab.location.as_dir().map(|dir| {
+                (
+                    dir.to_path_buf(),
+                    self.ui.layout.pane2_viewport,
+                    self.ui.secondary_tab.title.clone(),
+                    false,
+                )
+            });
         }
         self.ui.tab().location.as_dir().map(|dir| {
             (
