@@ -285,12 +285,25 @@ impl WindowController {
                     self.ui.ensure_item_visible(pos);
                 }
             }
+            self.render();
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_SHOW);
                 let _ = SetForegroundWindow(self.hwnd);
                 let _ = SetFocus(Some(self.hwnd));
+                if !IsIconic(self.hwnd).as_bool() {
+                    let mut rc = RECT::default();
+                    if GetClientRect(self.hwnd, &mut rc).is_ok() {
+                        let cw = (rc.right - rc.left).max(0) as u32;
+                        let ch = (rc.bottom - rc.top).max(0) as u32;
+                        if cw >= 32
+                            && ch >= 32
+                            && (cw != self.surface.width_px || ch != self.surface.height_px)
+                        {
+                            self.render();
+                        }
+                    }
+                }
             }
-            self.render();
         } else {
             if let Some(existing_idx) = self.ui.tabs.iter().position(|t| t.location == loc) {
                 if select_file.is_none() {
