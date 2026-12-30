@@ -288,6 +288,8 @@ pub fn t(en: &'static str) -> &'static str {
         "Cancel" => "İptal",
         "Check for updates" => "Güncellemeleri kontrol et",
         "Restore default Windows Explorer" => "Varsayılan Windows Gezgini'ne dön",
+        "Empty bin" => "Çöp kutusunu boşalt",
+        "Restore items" => "Geri yükle",
 
         _ => en,
     }

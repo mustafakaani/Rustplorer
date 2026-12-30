@@ -86,6 +86,7 @@ pub mod glyph {
     pub const CODE: &str = "\u{E943}";
     pub const HASH: &str = "\u{E8D7}";
     pub const SHIELD: &str = "\u{EA18}";
+    pub const UNDO: &str = "\u{E7A7}";
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -173,6 +174,8 @@ pub enum ToolbarAction {
     Sort,
     View,
     Filter,
+    EmptyRecycleBin,
+    RestoreRecycleBin,
     More,
 }
 
@@ -1627,6 +1630,34 @@ impl ExplorerUi {
             if tx + w < width - (details_w + 24.0) {
                 l.toolbar.push((Rect::new(tx, tb_y, w, tb_h), action, true));
                 tx += w + 4.0;
+            }
+        }
+        let is_recycle_bin = matches!(
+            &self.tab().location,
+            Location::ShellFolder { display_name, .. } if display_name == t("Recycle Bin")
+        );
+        if is_recycle_bin {
+            let has_items = !self.tab().entries.is_empty();
+            let empty_lbl = t("Empty bin");
+            let restore_lbl = t("Restore items");
+            let empty_w = (core.measure_text_width(empty_lbl, TextStyle::Caption) + 34.0).max(90.0);
+            let restore_w =
+                (core.measure_text_width(restore_lbl, TextStyle::Caption) + 34.0).max(76.0);
+            if tx + empty_w + 40.0 < width - (details_w + 56.0) {
+                l.toolbar.push((
+                    Rect::new(tx, tb_y, empty_w, tb_h),
+                    ToolbarAction::EmptyRecycleBin,
+                    has_items,
+                ));
+                tx += empty_w + 4.0;
+            }
+            if tx + restore_w + 40.0 < width - (details_w + 56.0) {
+                l.toolbar.push((
+                    Rect::new(tx, tb_y, restore_w, tb_h),
+                    ToolbarAction::RestoreRecycleBin,
+                    has_items,
+                ));
+                tx += restore_w + 4.0;
             }
         }
         if tx + 36.0 < width - (details_w + 24.0) {
@@ -3160,6 +3191,15 @@ impl ExplorerUi {
                 ToolbarAction::Rename => surface.draw_text(glyph::RENAME, dr.to_d2d(), TextStyle::Glyph14, fg, core),
                 ToolbarAction::Share => surface.draw_text(glyph::SHARE, dr.to_d2d(), TextStyle::Glyph14, fg, core),
                 ToolbarAction::Delete => surface.draw_text(glyph::DELETE, dr.to_d2d(), TextStyle::Glyph14, fg, core),
+                ToolbarAction::EmptyRecycleBin => {
+                    surface.draw_text(glyph::DELETE, Rect::new(dr.x + 8.0, dr.y, 18.0, dr.h).to_d2d(), TextStyle::Glyph14, fg, core);
+                    surface.draw_text(t("Empty bin"), Rect::new(dr.x + 28.0, dr.y, (dr.w - 34.0).max(24.0), dr.h).to_d2d(), TextStyle::Caption, fg, core);
+                }
+                ToolbarAction::RestoreRecycleBin => {
+                    let ic_col = if *enabled { p.accent } else { p.text_disabled };
+                    surface.draw_text(glyph::UNDO, Rect::new(dr.x + 8.0, dr.y, 18.0, dr.h).to_d2d(), TextStyle::Glyph14, ic_col, core);
+                    surface.draw_text(t("Restore items"), Rect::new(dr.x + 28.0, dr.y, (dr.w - 34.0).max(24.0), dr.h).to_d2d(), TextStyle::Caption, fg, core);
+                }
                 ToolbarAction::More => surface.draw_text(glyph::MORE, dr.to_d2d(), TextStyle::Glyph14, p.text_primary, core),
                 ToolbarAction::Sort | ToolbarAction::View | ToolbarAction::Filter => {
                     let g_rect = Rect::new(dr.x + 6.0, dr.y, 20.0, dr.h);

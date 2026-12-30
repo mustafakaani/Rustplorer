@@ -64,13 +64,13 @@ use crate::fs_engine::{
 use crate::renderer::{GraphicsCore, WindowSurface};
 use crate::shell_integration::{
     add_network_location_wizard, compress_to_zip, copy_or_move_paths, delete_paths,
-    disconnect_network_drive_dialog, eject_drive, extract_archive, format_drive_dialog,
-    get_clipboard_text, launch_new_shortcut_wizard, map_network_drive_dialog,
+    delete_recycle_bin_pidls, disconnect_network_drive_dialog, eject_drive, extract_archive,
+    format_drive_dialog, get_clipboard_text, launch_new_shortcut_wizard, map_network_drive_dialog,
     open_advanced_sharing_settings, open_computer_management, open_folder_options,
     open_in_terminal, open_in_vscode, open_network_and_sharing_center, open_path,
     open_shell_pidl, open_this_pc_properties, open_with_dialog,
-    paste_clipboard_files, restore_default_windows_explorer, run_as_administrator,
-    set_clipboard_files, set_clipboard_text, share_paths,
+    paste_clipboard_files, restore_default_windows_explorer, restore_recycle_bin_pidls,
+    run_as_administrator, set_clipboard_files, set_clipboard_text, share_paths,
     empty_recycle_bin, show_native_shell_context_menu, show_native_shell_context_menu_pidl,
     show_properties, start_ole_file_drag, DragHoverPayload, DropPayload,
     ExplorerDropTarget, WM_EXPLORER_DRAG_LEAVE, WM_EXPLORER_DRAG_OVER, WM_EXPLORER_DROP_FILES,
@@ -129,6 +129,8 @@ enum DeferredAction {
     ShowNativeMenu { path: PathBuf, screen_x: i32, screen_y: i32 },
     ShowNativeMenuPidl { pidl: Vec<u8>, screen_x: i32, screen_y: i32 },
     EmptyRecycleBin,
+    RestoreRecycleBinItems(Vec<Vec<u8>>),
+    DeleteRecycleBinItems(Vec<Vec<u8>>),
     LaunchNewWindow,
     CloseWindow,
     QuitProcess,
@@ -634,6 +636,24 @@ impl WindowController {
     }
 
     fn trigger_delete(&mut self, permanent: bool) {
+        if matches!(
+            &self.ui.tab().location,
+            Location::ShellFolder { display_name, .. } if display_name == crate::i18n::t("Recycle Bin")
+        ) && !self.ui.tab().selected.is_empty()
+        {
+            let pidls: Vec<Vec<u8>> = self
+                .ui
+                .tab()
+                .selected
+                .iter()
+                .filter_map(|&i| self.ui.tab().entries.get(i).and_then(|e| e.shell_pidl.clone()))
+                .collect();
+            if !pidls.is_empty() {
+                self.deferred
+                    .push(DeferredAction::DeleteRecycleBinItems(pidls));
+                return;
+            }
+        }
         let paths = self.focused_pane_selected_paths();
         if !paths.is_empty() {
             self.deferred.push(DeferredAction::DeletePaths { paths, permanent });
@@ -1424,6 +1444,29 @@ impl WindowController {
                 ToolbarAction::Sort => self.ui.dropdown = DropdownKind::SortMenu,
                 ToolbarAction::View => self.ui.dropdown = DropdownKind::ViewMenu,
                 ToolbarAction::Filter => self.ui.dropdown = DropdownKind::FilterMenu,
+                ToolbarAction::EmptyRecycleBin => {
+                    if !self.ui.tab().entries.is_empty() {
+                        self.deferred.push(DeferredAction::EmptyRecycleBin);
+                    }
+                }
+                ToolbarAction::RestoreRecycleBin => {
+                    let tab = self.ui.tab();
+                    let pidls: Vec<Vec<u8>> = if !tab.selected.is_empty() {
+                        tab.selected
+                            .iter()
+                            .filter_map(|&i| tab.entries.get(i).and_then(|e| e.shell_pidl.clone()))
+                            .collect()
+                    } else {
+                        tab.entries
+                            .iter()
+                            .filter_map(|e| e.shell_pidl.clone())
+                            .collect()
+                    };
+                    if !pidls.is_empty() {
+                        self.deferred
+                            .push(DeferredAction::RestoreRecycleBinItems(pidls));
+                    }
+                }
                 ToolbarAction::More => self.ui.dropdown = DropdownKind::MoreMenu,
             },
             HitTarget::PopoverItem(i) => {
@@ -1703,7 +1746,14 @@ impl WindowController {
                 self.ui.pane2_focused = false;
                 self.ui.selected_drive = None;
                 self.ui.selected_portable = None;
-                if matches!(self.ui.tab().location, Location::Directory(_)) {
+                if matches!(
+                    self.ui.tab().location,
+                    Location::Directory(_)
+                        | Location::ShellFolder { .. }
+                        | Location::Gallery
+                        | Location::Tag(_)
+                        | Location::NetworkHost(_)
+                ) {
                     self.ui.tab_mut().selected.clear();
                     self.ui.tab_mut().focused_idx = None;
                     self.ui.marquee_start = Some((x, y));
@@ -2995,6 +3045,20 @@ fn execute_deferred(
             }
             DeferredAction::EmptyRecycleBin => {
                 empty_recycle_bin(hwnd);
+                if let Ok(mut c) = ctrl_rc.try_borrow_mut() {
+                    c.ui.refresh_active_tab();
+                    c.render();
+                }
+            }
+            DeferredAction::RestoreRecycleBinItems(pidls) => {
+                restore_recycle_bin_pidls(hwnd, &pidls);
+                if let Ok(mut c) = ctrl_rc.try_borrow_mut() {
+                    c.ui.refresh_active_tab();
+                    c.render();
+                }
+            }
+            DeferredAction::DeleteRecycleBinItems(pidls) => {
+                delete_recycle_bin_pidls(hwnd, &pidls);
                 if let Ok(mut c) = ctrl_rc.try_borrow_mut() {
                     c.ui.refresh_active_tab();
                     c.render();

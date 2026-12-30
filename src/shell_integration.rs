@@ -966,6 +966,66 @@ pub fn empty_recycle_bin(hwnd: HWND) {
     }
 }
 
+/// Invokes a shell verb (e.g. `"undelete"`, `"delete"`) on one or more virtual shell items
+/// (such as Recycle Bin entries) belonging to the same parent `IShellFolder`.
+pub fn invoke_shell_pidls_verb(hwnd: HWND, abs_pidls: &[Vec<u8>], verb_a: PCSTR, verb_w: PCWSTR) {
+    let valid: Vec<&[u8]> = abs_pidls
+        .iter()
+        .map(|v| v.as_slice())
+        .filter(|b| !b.is_empty())
+        .collect();
+    if valid.is_empty() {
+        return;
+    }
+    unsafe {
+        let mut child_first: *mut ITEMIDLIST = ptr::null_mut();
+        let Ok(folder): WinResult<IShellFolder> =
+            SHBindToParent(valid[0].as_ptr() as *const ITEMIDLIST, Some(&mut child_first))
+        else {
+            return;
+        };
+        let mut children: Vec<*const ITEMIDLIST> = Vec::with_capacity(valid.len());
+        children.push(child_first as *const ITEMIDLIST);
+        for bytes in &valid[1..] {
+            let mut child: *mut ITEMIDLIST = ptr::null_mut();
+            if SHBindToParent::<IShellFolder>(bytes.as_ptr() as *const ITEMIDLIST, Some(&mut child))
+                .is_ok()
+                && !child.is_null()
+            {
+                children.push(child as *const ITEMIDLIST);
+            }
+        }
+        let Ok(cm): WinResult<IContextMenu> = folder.GetUIObjectOf(hwnd, &children, None) else {
+            return;
+        };
+        let Ok(hmenu) = CreatePopupMenu() else {
+            return;
+        };
+        let _ = cm.QueryContextMenu(hmenu, 0, 1, 0x7FFF, CMF_NORMAL);
+        let ici = CMINVOKECOMMANDINFOEX {
+            cbSize: std::mem::size_of::<CMINVOKECOMMANDINFOEX>() as u32,
+            fMask: SEE_MASK_UNICODE,
+            hwnd,
+            lpVerb: verb_a,
+            lpVerbW: verb_w,
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        let _ = cm.InvokeCommand(&ici as *const CMINVOKECOMMANDINFOEX as *const _);
+        let _ = DestroyMenu(hmenu);
+    }
+}
+
+/// Restores one or more Recycle Bin items to their original locations.
+pub fn restore_recycle_bin_pidls(hwnd: HWND, abs_pidls: &[Vec<u8>]) {
+    invoke_shell_pidls_verb(hwnd, abs_pidls, windows::core::s!("undelete"), w!("undelete"));
+}
+
+/// Permanently deletes one or more Recycle Bin items (with standard shell prompt).
+pub fn delete_recycle_bin_pidls(hwnd: HWND, abs_pidls: &[Vec<u8>]) {
+    invoke_shell_pidls_verb(hwnd, abs_pidls, windows::core::s!("delete"), w!("delete"));
+}
+
 pub fn show_native_shell_context_menu(hwnd: HWND, path: &Path, screen_x: i32, screen_y: i32) {
     unsafe {
         let wide = to_wide_null(&path.to_string_lossy());
