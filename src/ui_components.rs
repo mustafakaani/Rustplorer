@@ -14,7 +14,8 @@ use crate::fs_engine::{
     date_group_bucket, detect_cloud_providers, detect_onedrive_path,
     enumerate_drives, enumerate_portable_devices, fold_search_text, format_size_exact,
     is_downloads_dir, is_video_file_ext, list_directory, list_gallery_images,
-    list_tagged_entries, load_quick_access, save_quick_access,
+    list_tagged_entries, load_folder_views, load_quick_access, location_view_key,
+    save_folder_views, save_quick_access,
     list_network_host_shares, list_shell_folder, list_subdirectories, path_breadcrumbs,
     query_media_details, sort_entries, sort_entries_grouped, CloudProvider, DriveInfo, FileEntry,
     FilterMode, TagStore,
@@ -475,17 +476,23 @@ pub struct TabState {
 }
 
 impl TabState {
-    pub fn new(location: Location, settings: ExplorerSettings) -> Self {
+    pub fn new(
+        location: Location,
+        settings: ExplorerSettings,
+        folder_views: &HashMap<String, ViewMode>,
+    ) -> Self {
         let title = location.display_title();
         let is_gallery = matches!(location, Location::Gallery);
         let is_dl = matches!(&location, Location::Directory(d) if is_downloads_dir(d));
-        let (sort_col, sort_order, view_mode, group_by_date) = if is_gallery {
+        let saved_view = location_view_key(&location).and_then(|k| folder_views.get(&k).copied());
+        let (sort_col, sort_order, default_view, group_by_date) = if is_gallery {
             (SortColumn::DateModified, SortOrder::Descending, ViewMode::LargeIcons, false)
         } else if is_dl {
             (SortColumn::DateModified, SortOrder::Descending, ViewMode::Details, true)
         } else {
             (SortColumn::Name, SortOrder::Ascending, ViewMode::Details, false)
         };
+        let view_mode = saved_view.unwrap_or(default_view);
         let search_opts = SearchOptions::default();
         let mut entries = match &location {
             Location::Directory(dir) => list_directory(
@@ -578,7 +585,13 @@ impl TabState {
         }
     }
 
-    pub fn navigate(&mut self, location: Location, push_history: bool, settings: ExplorerSettings) {
+    pub fn navigate(
+        &mut self,
+        location: Location,
+        push_history: bool,
+        settings: ExplorerSettings,
+        folder_views: &HashMap<String, ViewMode>,
+    ) {
         if push_history {
             // Avoid pushing duplicate consecutive history entry
             if self.history.get(self.history_idx) == Some(&location) {
@@ -588,17 +601,19 @@ impl TabState {
             self.history.push(location.clone());
             self.history_idx = self.history.len() - 1;
         }
+        let saved_view = location_view_key(&location).and_then(|k| folder_views.get(&k).copied());
         if matches!(location, Location::Gallery) {
-            self.view_mode = ViewMode::LargeIcons;
+            self.view_mode = saved_view.unwrap_or(ViewMode::LargeIcons);
             self.sort_col = SortColumn::DateModified;
             self.sort_order = SortOrder::Descending;
             self.group_by_date = false;
         } else if matches!(&location, Location::Directory(d) if is_downloads_dir(d)) {
-            self.view_mode = ViewMode::Details;
+            self.view_mode = saved_view.unwrap_or(ViewMode::Details);
             self.sort_col = SortColumn::DateModified;
             self.sort_order = SortOrder::Descending;
             self.group_by_date = true;
         } else {
+            self.view_mode = saved_view.unwrap_or(ViewMode::Details);
             self.sort_col = SortColumn::Name;
             self.sort_order = SortOrder::Ascending;
             self.group_by_date = false;
@@ -622,21 +637,29 @@ impl TabState {
         self.history_idx + 1 < self.history.len()
     }
 
-    pub fn go_back(&mut self, settings: ExplorerSettings) -> bool {
+    pub fn go_back(
+        &mut self,
+        settings: ExplorerSettings,
+        folder_views: &HashMap<String, ViewMode>,
+    ) -> bool {
         if self.can_go_back() {
             self.history_idx -= 1;
             let loc = self.history[self.history_idx].clone();
-            self.navigate(loc, false, settings);
+            self.navigate(loc, false, settings, folder_views);
             return true;
         }
         false
     }
 
-    pub fn go_forward(&mut self, settings: ExplorerSettings) -> bool {
+    pub fn go_forward(
+        &mut self,
+        settings: ExplorerSettings,
+        folder_views: &HashMap<String, ViewMode>,
+    ) -> bool {
         if self.can_go_forward() {
             self.history_idx += 1;
             let loc = self.history[self.history_idx].clone();
-            self.navigate(loc, false, settings);
+            self.navigate(loc, false, settings, folder_views);
             return true;
         }
         false
@@ -765,6 +788,7 @@ pub struct ExplorerUi {
     pub resizing_dual_split: bool,
     pub quick_look: Option<QuickLookState>,
     pub drag_overlay: Option<DragOverlay>,
+    pub folder_views: HashMap<String, ViewMode>,
     pub file_hashes: HashMap<PathBuf, FileHashes>,
     pub hashing_path: Option<PathBuf>,
     pub copied_hash_label: Option<(&'static str, Instant)>,
@@ -863,8 +887,9 @@ impl ExplorerUi {
         let onedrive_path = detect_onedrive_path();
         let cloud_providers = detect_cloud_providers(onedrive_path.as_deref(), &drives);
         let tag_store = TagStore::load();
-        let first_tab = TabState::new(initial_location.clone(), explorer_settings);
-        let secondary_tab = TabState::new(Location::Home, explorer_settings);
+        let folder_views = load_folder_views();
+        let first_tab = TabState::new(initial_location.clone(), explorer_settings, &folder_views);
+        let secondary_tab = TabState::new(Location::Home, explorer_settings, &folder_views);
         let git_branch = initial_location.as_dir().and_then(detect_git_branch);
 
         Self {
@@ -879,6 +904,7 @@ impl ExplorerUi {
             resizing_dual_split: false,
             quick_look: None,
             drag_overlay: None,
+            folder_views,
             file_hashes: HashMap::new(),
             hashing_path: None,
             copied_hash_label: None,
@@ -950,7 +976,7 @@ impl ExplorerUi {
 
     pub fn new_tab(&mut self, location: Location) {
         let settings = self.explorer_settings;
-        self.tabs.push(TabState::new(location, settings));
+        self.tabs.push(TabState::new(location, settings, &self.folder_views));
         self.active_tab = self.tabs.len() - 1;
         self.search_input = TextInputState::new("");
         self.focused_input = FocusedInput::None;
@@ -989,7 +1015,8 @@ impl ExplorerUi {
     pub fn navigate_active(&mut self, loc: Location) {
         let settings = self.explorer_settings;
         self.git_branch = loc.as_dir().and_then(detect_git_branch);
-        self.tab_mut().navigate(loc, true, settings);
+        let views = &self.folder_views;
+        self.tabs[self.active_tab].navigate(loc, true, settings, views);
         self.selected_drive = None;
         self.selected_portable = None;
         self.search_in_progress = false;
@@ -997,6 +1024,24 @@ impl ExplorerUi {
         self.rename_index = None;
         self.focused_input = FocusedInput::None;
         self.dropdown = DropdownKind::None;
+    }
+
+    pub fn navigate_secondary(&mut self, loc: Location) {
+        let settings = self.explorer_settings;
+        let views = &self.folder_views;
+        self.secondary_tab.navigate(loc, true, settings, views);
+    }
+
+    pub fn go_back_active(&mut self) -> bool {
+        let settings = self.explorer_settings;
+        let views = &self.folder_views;
+        self.tabs[self.active_tab].go_back(settings, views)
+    }
+
+    pub fn go_forward_active(&mut self) -> bool {
+        let settings = self.explorer_settings;
+        let views = &self.folder_views;
+        self.tabs[self.active_tab].go_forward(settings, views)
     }
 
     pub fn refresh_all(&mut self) {
@@ -1023,7 +1068,7 @@ impl ExplorerUi {
 
     pub fn reset_for_standby(&mut self) {
         let settings = self.explorer_settings;
-        self.tabs = vec![TabState::new(Location::Home, settings)];
+        self.tabs = vec![TabState::new(Location::Home, settings, &self.folder_views)];
         self.active_tab = 0;
         self.dual_pane = false;
         self.quick_look = None;
@@ -1046,7 +1091,7 @@ impl ExplorerUi {
         self.dual_pane = !self.dual_pane;
         if self.dual_pane {
             let loc = self.tab().location.clone();
-            self.secondary_tab = TabState::new(loc, self.explorer_settings);
+            self.secondary_tab = TabState::new(loc, self.explorer_settings, &self.folder_views);
         }
     }
 
@@ -1238,10 +1283,17 @@ impl ExplorerUi {
     }
 
     pub fn set_view_mode(&mut self, mode: ViewMode) {
-        let tab = self.tab_mut();
-        tab.view_mode = mode;
-        tab.scroll_y = 0.0;
-        tab.target_scroll_y = 0.0;
+        let key_opt = {
+            let tab = self.tab_mut();
+            tab.view_mode = mode;
+            tab.scroll_y = 0.0;
+            tab.target_scroll_y = 0.0;
+            location_view_key(&tab.location)
+        };
+        if let Some(key) = key_opt {
+            self.folder_views.insert(key, mode);
+            save_folder_views(&self.folder_views);
+        }
     }
 
     pub fn refresh_active_tab(&mut self) {

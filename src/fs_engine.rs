@@ -214,6 +214,98 @@ pub enum ViewMode {
     Content,
 }
 
+impl ViewMode {
+    pub fn as_key(self) -> &'static str {
+        match self {
+            ViewMode::ExtraLargeIcons => "xl",
+            ViewMode::LargeIcons => "lg",
+            ViewMode::MediumIcons => "md",
+            ViewMode::SmallIcons => "sm",
+            ViewMode::List => "list",
+            ViewMode::Details => "details",
+            ViewMode::Tiles => "tiles",
+            ViewMode::Content => "content",
+        }
+    }
+
+    pub fn from_key(s: &str) -> Option<Self> {
+        match s {
+            "xl" => Some(ViewMode::ExtraLargeIcons),
+            "lg" => Some(ViewMode::LargeIcons),
+            "md" => Some(ViewMode::MediumIcons),
+            "sm" => Some(ViewMode::SmallIcons),
+            "list" => Some(ViewMode::List),
+            "details" => Some(ViewMode::Details),
+            "tiles" => Some(ViewMode::Tiles),
+            "content" => Some(ViewMode::Content),
+            _ => None,
+        }
+    }
+}
+
+pub fn location_view_key(loc: &Location) -> Option<String> {
+    match loc {
+        Location::Directory(p) => {
+            let s = p.to_string_lossy();
+            // Do NOT call .trim() so Unicode non-breaking spaces (U+00A0 / Alt+255) remain intact.
+            let norm = if s.len() <= 3 && s.as_bytes().get(1) == Some(&b':') {
+                s.to_lowercase()
+            } else {
+                s.trim_end_matches('\\').to_lowercase()
+            };
+            Some(norm)
+        }
+        Location::Gallery => Some("__gallery__".to_string()),
+        Location::Tag(id) => Some(format!("__tag_{}__", id)),
+        Location::NetworkHost(h) => Some(format!("__host_{}__", h.to_lowercase())),
+        Location::ShellFolder { display_name, .. } => {
+            Some(format!("__shell_{}__", display_name.to_lowercase()))
+        }
+        _ => None,
+    }
+}
+
+fn folder_views_file_path() -> Option<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA")?;
+    Some(PathBuf::from(base).join("Rustplorer").join("folder_views.txt"))
+}
+
+pub fn load_folder_views() -> HashMap<String, ViewMode> {
+    let mut map = HashMap::new();
+    let Some(path) = folder_views_file_path() else {
+        return map;
+    };
+    let Ok(text) = fs::read_to_string(&path) else {
+        return map;
+    };
+    for line in text.lines() {
+        let cleaned = line.trim_matches(|c| c == '\r' || c == '\n').trim_start_matches('\u{FEFF}');
+        if let Some((mode_key, loc_key)) = cleaned.split_once('|') {
+            if !loc_key.is_empty() {
+                if let Some(mode) = ViewMode::from_key(mode_key) {
+                    map.insert(loc_key.to_string(), mode);
+                }
+            }
+        }
+    }
+    map
+}
+
+pub fn save_folder_views(views: &HashMap<String, ViewMode>) {
+    let Some(path) = folder_views_file_path() else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let mut lines: Vec<String> = views
+        .iter()
+        .map(|(k, v)| format!("{}|{}", v.as_key(), k))
+        .collect();
+    lines.sort();
+    let _ = fs::write(&path, lines.join("\n"));
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FilterMode {
     All,

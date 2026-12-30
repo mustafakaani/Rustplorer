@@ -1112,14 +1112,12 @@ impl WindowController {
                 self.ui.new_tab(Location::Home);
             }
             HitTarget::NavBack => {
-                let s = self.ui.explorer_settings;
-                self.ui.tab_mut().go_back(s);
+                self.ui.go_back_active();
                 self.ui.search_input = TextInputState::new("");
                 self.maybe_scan_network();
             }
             HitTarget::NavForward => {
-                let s = self.ui.explorer_settings;
-                self.ui.tab_mut().go_forward(s);
+                self.ui.go_forward_active();
                 self.ui.search_input = TextInputState::new("");
                 self.maybe_scan_network();
             }
@@ -1165,8 +1163,7 @@ impl WindowController {
             }
             HitTarget::Pane2Up => {
                 if let Some(parent) = self.ui.secondary_tab.location.parent() {
-                    let s = self.ui.explorer_settings;
-                    self.ui.secondary_tab.navigate(parent, true, s);
+                    self.ui.navigate_secondary(parent);
                 }
             }
             HitTarget::Pane2Item(idx) => {
@@ -1556,8 +1553,7 @@ impl WindowController {
             HitTarget::Pane2Item(i) => {
                 if let Some(entry) = self.ui.secondary_tab.entries.get(i).cloned() {
                     if entry.is_dir {
-                        let s = self.ui.explorer_settings;
-                        self.ui.secondary_tab.navigate(Location::Directory(entry.path), true, s);
+                        self.ui.navigate_secondary(Location::Directory(entry.path));
                     } else {
                         self.deferred.push(DeferredAction::OpenPath(entry.path));
                     }
@@ -1929,16 +1925,14 @@ impl WindowController {
         }
         if alt && vk == VK_LEFT.0 {
             self.ui.cancel_input();
-            let s = self.ui.explorer_settings;
-            self.ui.tab_mut().go_back(s);
+            self.ui.go_back_active();
             self.maybe_scan_network();
             self.render();
             return true;
         }
         if alt && vk == VK_RIGHT.0 {
             self.ui.cancel_input();
-            let s = self.ui.explorer_settings;
-            self.ui.tab_mut().go_forward(s);
+            self.ui.go_forward_active();
             self.maybe_scan_network();
             self.render();
             return true;
@@ -2139,8 +2133,7 @@ impl WindowController {
         } else if vk == VK_DELETE.0 {
             self.trigger_delete(shift);
         } else if vk == VK_BACK.0 {
-            let s = self.ui.explorer_settings;
-            if !self.ui.tab_mut().go_back(s) {
+            if !self.ui.go_back_active() {
                 if let Some(p) = self.ui.tab().location.parent() {
                     self.ui.navigate_active(p);
                 }
@@ -3062,12 +3055,11 @@ unsafe extern "system" fn main_wndproc(
         WM_XBUTTONUP => {
             let xbutton = ((wparam.0 >> 16) & 0xFFFF) as u16;
             if let Ok(mut c) = cloned.try_borrow_mut() {
-                let s = c.ui.explorer_settings;
                 if xbutton == 1 {
-                    c.ui.tab_mut().go_back(s);
+                    c.ui.go_back_active();
                     c.maybe_scan_network();
                 } else if xbutton == 2 {
-                    c.ui.tab_mut().go_forward(s);
+                    c.ui.go_forward_active();
                     c.maybe_scan_network();
                 }
                 c.render();
