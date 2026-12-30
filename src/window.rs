@@ -67,12 +67,13 @@ use crate::shell_integration::{
     open_network_and_sharing_center, open_path, open_shell_pidl, open_with_dialog,
     paste_clipboard_files, set_clipboard_files, set_clipboard_text, share_paths,
     empty_recycle_bin, show_native_shell_context_menu, show_native_shell_context_menu_pidl,
-    show_properties, start_ole_file_drag, DropPayload,
-    ExplorerDropTarget, WM_EXPLORER_DROP_FILES, WM_NETWORK_DISCOVERY_DONE,
+    show_properties, start_ole_file_drag, DragHoverPayload, DropPayload,
+    ExplorerDropTarget, WM_EXPLORER_DRAG_LEAVE, WM_EXPLORER_DRAG_OVER, WM_EXPLORER_DROP_FILES,
+    WM_NETWORK_DISCOVERY_DONE,
 };
 use crate::ui_components::{
-    DropdownKind, ExplorerUi, FocusedInput, HitTarget, PopoverItemAction, SidebarKey,
-    TextInputState, ToolbarAction,
+    DragOverlay, DropdownKind, ExplorerUi, FocusedInput, HitTarget, PopoverItemAction, Rect,
+    SidebarKey, TextInputState, ToolbarAction,
 };
 
 const TIMER_SCROLL: usize = 1;
@@ -2223,7 +2224,96 @@ impl WindowController {
         }
     }
 
+    fn resolve_drop_target(&self, x: f32, y: f32) -> Option<(PathBuf, Rect, String, bool)> {
+        let hit = self.ui.hit_test(x, y);
+        match hit {
+            HitTarget::FileItem(i) => {
+                if let Some(entry) = self.ui.tab().entries.get(i).filter(|e| e.is_dir) {
+                    if let Some((_, rect)) = self.ui.layout.item_rects.iter().find(|(idx, _)| *idx == i) {
+                        return Some((entry.path.clone(), *rect, entry.name.clone(), true));
+                    }
+                }
+            }
+            HitTarget::Sidebar(ref key) => {
+                let rect = self
+                    .ui
+                    .layout
+                    .sidebar_items
+                    .iter()
+                    .find(|(_, k)| k == key)
+                    .map(|(r, _)| *r);
+                if let Some(r) = rect {
+                    match key {
+                        SidebarKey::QuickAccessItem(i) => {
+                            if let Some(q) = self.ui.quick_access.get(*i) {
+                                return Some((q.path.clone(), r, q.name.clone(), true));
+                            }
+                        }
+                        SidebarKey::OneDrive => {
+                            if let Some(p) = &self.ui.onedrive_path {
+                                return Some((p.clone(), r, "OneDrive".to_string(), true));
+                            }
+                        }
+                        SidebarKey::CloudProvider(i) => {
+                            if let Some(cp) = self.ui.cloud_providers.get(*i) {
+                                return Some((cp.path.clone(), r, cp.name.clone(), true));
+                            }
+                        }
+                        SidebarKey::Drive(i) => {
+                            if let Some(d) = self.ui.drives.get(*i) {
+                                return Some((d.root.clone(), r, d.display_name.clone(), true));
+                            }
+                        }
+                        SidebarKey::TreeFolder { path, .. } => {
+                            let name = path
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or("Folder")
+                                .to_string();
+                            return Some((path.clone(), r, name, true));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+        self.ui.tab().location.as_dir().map(|dir| {
+            (
+                dir.to_path_buf(),
+                self.ui.layout.list_viewport,
+                self.ui.tab().title.clone(),
+                false,
+            )
+        })
+    }
+
+    fn handle_drag_over(&mut self, payload: DragHoverPayload) {
+        let mut pt = POINT {
+            x: payload.screen_x,
+            y: payload.screen_y,
+        };
+        unsafe {
+            let _ = ScreenToClient(self.hwnd, &mut pt);
+        }
+        let x = self.to_dip(pt.x as f32);
+        let y = self.to_dip(pt.y as f32);
+        self.ui.drag_overlay = self.resolve_drop_target(x, y).map(
+            |(_dest, target_rect, target_name, is_subfolder)| DragOverlay {
+                cursor_x: x,
+                cursor_y: y,
+                target_rect,
+                target_name,
+                is_subfolder,
+                is_move: payload.is_move,
+            },
+        );
+        self.render();
+    }
+
     fn handle_drop_payload(&mut self, payload: DropPayload) {
+        self.ui.drag_overlay = None;
         let mut pt = POINT {
             x: payload.screen_x,
             y: payload.screen_y,
@@ -2234,31 +2324,14 @@ impl WindowController {
         let x = self.to_dip(pt.x as f32);
         let y = self.to_dip(pt.y as f32);
 
-        let dest_dir = match self.ui.hit_test(x, y) {
-            HitTarget::FileItem(i) => self
-                .ui
-                .tab()
-                .entries
-                .get(i)
-                .filter(|e| e.is_dir)
-                .map(|e| e.path.clone())
-                .or_else(|| self.ui.tab().location.as_dir().map(|p| p.to_path_buf())),
-            HitTarget::Sidebar(SidebarKey::QuickAccessItem(i)) => {
-                self.ui.quick_access.get(i).map(|q| q.path.clone())
-            }
-            HitTarget::Sidebar(SidebarKey::Drive(i)) => {
-                self.ui.drives.get(i).map(|d| d.root.clone())
-            }
-            _ => self.ui.tab().location.as_dir().map(|p| p.to_path_buf()),
-        };
-
-        if let Some(dest) = dest_dir {
+        if let Some((dest, _, _, _)) = self.resolve_drop_target(x, y) {
             self.deferred.push(DeferredAction::DropFiles {
                 paths: payload.paths,
                 dest_dir: dest,
                 is_move: payload.is_move,
             });
         }
+        self.render();
     }
 
     fn take_deferred(&mut self) -> Vec<DeferredAction> {
@@ -3067,6 +3140,23 @@ unsafe extern "system" fn main_wndproc(
                     if changed {
                         c.render();
                     }
+                }
+            }
+            LRESULT(0)
+        }
+        WM_EXPLORER_DRAG_OVER => {
+            if lparam.0 != 0 {
+                let payload = *Box::from_raw(lparam.0 as *mut DragHoverPayload);
+                if let Ok(mut c) = cloned.try_borrow_mut() {
+                    c.handle_drag_over(payload);
+                }
+            }
+            LRESULT(0)
+        }
+        WM_EXPLORER_DRAG_LEAVE => {
+            if let Ok(mut c) = cloned.try_borrow_mut() {
+                if c.ui.drag_overlay.take().is_some() {
+                    c.render();
                 }
             }
             LRESULT(0)

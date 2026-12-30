@@ -743,6 +743,16 @@ pub struct QuickLookState {
     pub text_preview: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+pub struct DragOverlay {
+    pub cursor_x: f32,
+    pub cursor_y: f32,
+    pub target_rect: Rect,
+    pub target_name: String,
+    pub is_subfolder: bool,
+    pub is_move: bool,
+}
+
 pub struct ExplorerUi {
     pub mode: ThemeMode,
     pub palette: FluentPalette,
@@ -754,6 +764,7 @@ pub struct ExplorerUi {
     pub dual_split_ratio: f32,
     pub resizing_dual_split: bool,
     pub quick_look: Option<QuickLookState>,
+    pub drag_overlay: Option<DragOverlay>,
     pub file_hashes: HashMap<PathBuf, FileHashes>,
     pub hashing_path: Option<PathBuf>,
     pub copied_hash_label: Option<(&'static str, Instant)>,
@@ -867,6 +878,7 @@ impl ExplorerUi {
             dual_split_ratio: 0.5,
             resizing_dual_split: false,
             quick_look: None,
+            drag_overlay: None,
             file_hashes: HashMap::new(),
             hashing_path: None,
             copied_hash_label: None,
@@ -2537,6 +2549,9 @@ impl ExplorerUi {
         }
         self.render_status_bar(surface, core);
 
+        if self.drag_overlay.is_some() {
+            self.render_drag_overlay(surface, core, w, h);
+        }
         if self.quick_look.is_some() {
             self.render_quick_look(surface, core);
         }
@@ -4695,6 +4710,61 @@ impl ExplorerUi {
             }
         }
         surface.pop_clip();
+    }
+
+    fn render_drag_overlay(&self, surface: &WindowSurface, core: &GraphicsCore, win_w: f32, win_h: f32) {
+        let Some(ov) = &self.drag_overlay else {
+            return;
+        };
+        let p = self.palette;
+        if ov.is_subfolder {
+            surface.fill_rounded_rect(ov.target_rect.to_d2d(), 6.0, with_alpha(p.accent, 0.22));
+            surface.stroke_rounded_rect(ov.target_rect.to_d2d(), 6.0, p.accent, 2.0);
+        } else {
+            let r = Rect::new(
+                ov.target_rect.x + 2.0,
+                ov.target_rect.y + 2.0,
+                (ov.target_rect.w - 4.0).max(20.0),
+                (ov.target_rect.h - 4.0).max(20.0),
+            );
+            surface.fill_rounded_rect(r.to_d2d(), 6.0, with_alpha(p.accent, 0.08));
+            surface.stroke_rounded_rect(r.to_d2d(), 6.0, p.accent, 2.0);
+        }
+
+        let label = if is_tr() {
+            if ov.is_move {
+                format!("{} klasörüne taşı", ov.target_name)
+            } else {
+                format!("{} klasörüne kopyala", ov.target_name)
+            }
+        } else if ov.is_move {
+            format!("Move to {}", ov.target_name)
+        } else {
+            format!("Copy to {}", ov.target_name)
+        };
+        let badge_w = (label.chars().count() as f32 * 7.2 + 44.0).clamp(130.0, 380.0);
+        let badge_h = 28.0;
+        let bx = (ov.cursor_x + 16.0).clamp(8.0, (win_w - badge_w - 8.0).max(8.0));
+        let by = (ov.cursor_y + 18.0).clamp(8.0, (win_h - badge_h - 8.0).max(8.0));
+        let br = Rect::new(bx, by, badge_w, badge_h);
+
+        surface.fill_rounded_rect(Rect::new(bx + 1.0, by + 3.0, badge_w, badge_h).to_d2d(), 7.0, p.shadow);
+        surface.fill_rounded_rect(br.to_d2d(), 7.0, p.popover_bg);
+        surface.stroke_rounded_rect(br.to_d2d(), 7.0, p.accent, 1.5);
+        surface.draw_text(
+            glyph::FOLDER,
+            Rect::new(bx + 8.0, by, 18.0, badge_h).to_d2d(),
+            TextStyle::Glyph12,
+            p.accent,
+            core,
+        );
+        surface.draw_text(
+            &label,
+            Rect::new(bx + 29.0, by, (badge_w - 38.0).max(40.0), badge_h).to_d2d(),
+            TextStyle::SemiBold,
+            p.text_primary,
+            core,
+        );
     }
 
     fn render_quick_look(&mut self, surface: &mut WindowSurface, core: &GraphicsCore) {

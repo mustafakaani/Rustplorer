@@ -67,6 +67,20 @@ pub const WM_EXPLORER_DROP_FILES: u32 = WM_APP + 10;
 /// Custom window message posted when background network discovery completes.
 pub const WM_NETWORK_DISCOVERY_DONE: u32 = WM_APP + 12;
 
+/// Custom window message posted continuously while files are dragged over the window.
+pub const WM_EXPLORER_DRAG_OVER: u32 = WM_APP + 19;
+
+/// Custom window message posted when a drag leaves the window or ends.
+pub const WM_EXPLORER_DRAG_LEAVE: u32 = WM_APP + 20;
+
+/// Payload transferred on `WM_EXPLORER_DRAG_OVER` (`lParam` = `Box::into_raw`).
+#[derive(Debug, Clone, Copy)]
+pub struct DragHoverPayload {
+    pub screen_x: i32,
+    pub screen_y: i32,
+    pub is_move: bool,
+}
+
 /// Payload transferred on `WM_EXPLORER_DROP_FILES` (`lParam` = `Box::into_raw`).
 pub struct DropPayload {
     pub paths: Vec<PathBuf>,
@@ -923,6 +937,7 @@ unsafe fn extract_hdrop_paths(data_obj: &IDataObject) -> Vec<PathBuf> {
 pub struct ExplorerDropTarget {
     hwnd: HWND,
     has_files: std::cell::Cell<bool>,
+    last_pt: std::cell::Cell<(i32, i32, bool)>,
 }
 
 impl ExplorerDropTarget {
@@ -930,6 +945,40 @@ impl ExplorerDropTarget {
         Self {
             hwnd,
             has_files: std::cell::Cell::new(false),
+            last_pt: std::cell::Cell::new((i32::MIN, i32::MIN, false)),
+        }
+    }
+
+    fn post_drag_over(&self, pt: &POINTL, is_move: bool) {
+        let cur = (pt.x, pt.y, is_move);
+        if self.last_pt.get() == cur {
+            return;
+        }
+        self.last_pt.set(cur);
+        let payload = Box::new(DragHoverPayload {
+            screen_x: pt.x,
+            screen_y: pt.y,
+            is_move,
+        });
+        unsafe {
+            let _ = PostMessageW(
+                Some(self.hwnd),
+                WM_EXPLORER_DRAG_OVER,
+                windows::Win32::Foundation::WPARAM(0),
+                windows::Win32::Foundation::LPARAM(Box::into_raw(payload) as isize),
+            );
+        }
+    }
+
+    fn post_drag_leave(&self) {
+        self.last_pt.set((i32::MIN, i32::MIN, false));
+        unsafe {
+            let _ = PostMessageW(
+                Some(self.hwnd),
+                WM_EXPLORER_DRAG_LEAVE,
+                windows::Win32::Foundation::WPARAM(0),
+                windows::Win32::Foundation::LPARAM(0),
+            );
         }
     }
 
@@ -958,7 +1007,7 @@ impl IDropTarget_Impl for ExplorerDropTarget_Impl {
         &self,
         pdataobj: Ref<IDataObject>,
         grfkeystate: MODIFIERKEYS_FLAGS,
-        _pt: &POINTL,
+        pt: &POINTL,
         pdweffect: *mut DROPEFFECT,
     ) -> WinResult<()> {
         unsafe {
@@ -975,12 +1024,24 @@ impl IDropTarget_Impl for ExplorerDropTarget_Impl {
                 false
             };
             self.has_files.set(ok);
+            self.last_pt.set((i32::MIN, i32::MIN, false));
+            let eff = if ok {
+                ExplorerDropTarget::compute_effect(
+                    grfkeystate,
+                    if !pdweffect.is_null() {
+                        *pdweffect
+                    } else {
+                        DROPEFFECT_COPY
+                    },
+                )
+            } else {
+                DROPEFFECT_NONE
+            };
             if !pdweffect.is_null() {
-                *pdweffect = if ok {
-                    ExplorerDropTarget::compute_effect(grfkeystate, *pdweffect)
-                } else {
-                    DROPEFFECT_NONE
-                };
+                *pdweffect = eff;
+            }
+            if ok {
+                self.post_drag_over(pt, eff == DROPEFFECT_MOVE);
             }
             Ok(())
         }
@@ -989,16 +1050,28 @@ impl IDropTarget_Impl for ExplorerDropTarget_Impl {
     fn DragOver(
         &self,
         grfkeystate: MODIFIERKEYS_FLAGS,
-        _pt: &POINTL,
+        pt: &POINTL,
         pdweffect: *mut DROPEFFECT,
     ) -> WinResult<()> {
         unsafe {
+            let ok = self.has_files.get();
+            let eff = if ok {
+                ExplorerDropTarget::compute_effect(
+                    grfkeystate,
+                    if !pdweffect.is_null() {
+                        *pdweffect
+                    } else {
+                        DROPEFFECT_COPY
+                    },
+                )
+            } else {
+                DROPEFFECT_NONE
+            };
             if !pdweffect.is_null() {
-                *pdweffect = if self.has_files.get() {
-                    ExplorerDropTarget::compute_effect(grfkeystate, *pdweffect)
-                } else {
-                    DROPEFFECT_NONE
-                };
+                *pdweffect = eff;
+            }
+            if ok {
+                self.post_drag_over(pt, eff == DROPEFFECT_MOVE);
             }
             Ok(())
         }
@@ -1006,6 +1079,7 @@ impl IDropTarget_Impl for ExplorerDropTarget_Impl {
 
     fn DragLeave(&self) -> WinResult<()> {
         self.has_files.set(false);
+        self.post_drag_leave();
         Ok(())
     }
 
@@ -1018,6 +1092,7 @@ impl IDropTarget_Impl for ExplorerDropTarget_Impl {
     ) -> WinResult<()> {
         unsafe {
             self.has_files.set(false);
+            self.post_drag_leave();
             let Some(obj) = pdataobj.as_ref() else {
                 if !pdweffect.is_null() {
                     *pdweffect = DROPEFFECT_NONE;
