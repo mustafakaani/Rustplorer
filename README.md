@@ -2,7 +2,7 @@
 
 **Ultra-lightweight, native Windows 11 File Explorer replacement written 100% in pure Rust.**
 
-![Version](https://img.shields.io/badge/version-v1.0.2-0078D4?style=flat-square)
+![Version](https://img.shields.io/badge/version-v1.0.3-0078D4?style=flat-square)
 ![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D4?style=flat-square&logo=windows11)
 ![Language](https://img.shields.io/badge/language-Rust-DEA584?style=flat-square&logo=rust)
 ![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)
@@ -74,18 +74,19 @@ Measured live on the same folders (`Videos` and `Documents`) comparing **stock W
   - Expandable drive/folder tree in the navigation pane, persistent **Favorites**, drive **Format...** (`SHFormatDrive`), safe USB **Eject**, and Gallery/Network views
   - Drag-and-drop (`IDropTarget` / `IDropSource`), inline rename, and scroll-wheel icon zoom
   - **Per-folder remembered view mode:** Each folder individually remembers your chosen icon size / layout (persisted across restarts in `%LOCALAPPDATA%\Rustplorer\folder_views.txt`, including special Unicode folder names)
+  - **GitHub Auto-Updater & In-App Restore:** Automatically checks for newer releases once on initial background startup (or anytime from the bottom-right update button), prompts with a Fluent 2 dialog, and restarts visibly when updated. You can also revert to stock Windows 11 File Explorer anytime with one click via the bottom-right **`×`** button—no separate restore script required.
 - **Automatic System Language:** Automatically matches Windows display language (**English** and **Turkish** built in), with optional `RUSTPLORER_LANG=en` or `RUSTPLORER_LANG=tr` environment variable override.
 
 ---
 
 ## Installation & Default Explorer Setup
 
-1. Download **`Rustplorer-v1.0.2-win64.zip`** from the [Releases](https://github.com/mustafakaani/Rustplorer/releases) page and extract it to a permanent folder.
+1. Download **`Rustplorer-v1.0.3-win64.zip`** from the [Releases](https://github.com/mustafakaani/Rustplorer/releases) page and extract it to a permanent folder.
 2. Run **`Rustplorer.exe`** directly to try it in standalone mode.
 3. *(Optional)* Double-click **`Set_Default_Explorer.bat`** to register Rustplorer as your default folder handler via HKCU COM `DelegateExecute`, take over the **pinned Taskbar File Explorer slot** (zero duplicate icon), route **Jump List pinned folders** and **`Win+E`** directly to Rustplorer, **migrate all your Windows Quick Access pinned folders**, **seamlessly close any open Windows Explorer window and reopen Rustplorer in the exact same folder**, and enable warm-standby autostart at sign-in.
-4. To revert folders, Jump Lists, the Taskbar slot, and **`Win+E`** back to stock Windows 11 File Explorer at any time, double-click **`Restore_Default_Explorer.bat`** (automatically closes Rustplorer and reopens stock Explorer in the exact same folder).
+4. To revert folders, Jump Lists, the Taskbar slot, and **`Win+E`** back to stock Windows 11 File Explorer at any time, simply click the **`×` (Restore Windows Explorer)** button in the bottom-right status bar right next to the **Check for updates** button (no separate restore script needed!).
 
-> In this source repository, `Set_Default_Explorer.bat`, `Restore_Default_Explorer.bat`, `set-default-explorer.ps1`, and `restore-default-explorer.ps1` are stored under `scripts/`. When packaging a release, place the two `.bat` files next to `Rustplorer.exe` (keeping `scripts/*.ps1` inside `scripts/`).
+> In this source repository, `Set_Default_Explorer.bat` and `set-default-explorer.ps1` are stored under `scripts/`. When packaging a release, place `Set_Default_Explorer.bat` next to `Rustplorer.exe` (keeping `scripts/set-default-explorer.ps1` inside `scripts/`).
 
 ---
 

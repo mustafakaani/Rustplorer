@@ -286,9 +286,13 @@ pub enum HitTarget {
     StatusDetailsBtn,
     StatusGridBtn,
     StatusUpdateBtn,
+    StatusRestoreBtn,
     UpdateDialogInstall,
     UpdateDialogLater,
     UpdateDialogBackdrop,
+    RestoreDialogConfirm,
+    RestoreDialogCancel,
+    RestoreDialogBackdrop,
     // In-window popover
     PopoverItem(usize),
 }
@@ -769,10 +773,15 @@ pub struct LayoutCache {
     pub status_details_btn: Rect,
     pub status_grid_btn: Rect,
     pub status_update_btn: Rect,
+    pub status_restore_btn: Rect,
     pub update_dialog_rect: Rect,
     pub update_dialog_install: Rect,
     pub update_dialog_later: Rect,
     pub update_dialog_close: Rect,
+    pub restore_dialog_rect: Rect,
+    pub restore_dialog_confirm: Rect,
+    pub restore_dialog_cancel: Rect,
+    pub restore_dialog_close: Rect,
     pub popover_rect: Rect,
     pub popover_items: Vec<PopoverRow>,
 }
@@ -883,6 +892,7 @@ pub struct ExplorerUi {
     pub update_status_msg: Option<String>,
     pub update_ready_version: Option<String>,
     pub update_dialog_version: Option<String>,
+    pub restore_dialog_open: bool,
 
     pub layout: LayoutCache,
 }
@@ -1004,6 +1014,7 @@ impl ExplorerUi {
             update_status_msg: None,
             update_ready_version: None,
             update_dialog_version: None,
+            restore_dialog_open: false,
             layout: LayoutCache::default(),
         }
     }
@@ -1857,11 +1868,23 @@ impl ExplorerUi {
             l.update_dialog_later = Rect::new(ux + uw - 252.0, uy + uh - 44.0, 96.0, 32.0);
         }
 
+        if self.restore_dialog_open {
+            let uw = 420.0f32.min((width - 32.0).max(280.0));
+            let uh = 206.0f32;
+            let ux = ((width - uw) * 0.5).max(16.0);
+            let uy = ((height - uh) * 0.5).max(16.0);
+            l.restore_dialog_rect = Rect::new(ux, uy, uw, uh);
+            l.restore_dialog_close = Rect::new(ux + uw - 36.0, uy + 10.0, 26.0, 26.0);
+            l.restore_dialog_confirm = Rect::new(ux + uw - 136.0, uy + uh - 44.0, 116.0, 32.0);
+            l.restore_dialog_cancel = Rect::new(ux + uw - 242.0, uy + uh - 44.0, 96.0, 32.0);
+        }
+
         // Status bar
         l.status_rect = Rect::new(0.0, status_y, width, STATUS_BAR_H);
         l.status_grid_btn = Rect::new(width - 34.0, status_y + 3.0, 26.0, 22.0);
         l.status_details_btn = Rect::new(width - 62.0, status_y + 3.0, 26.0, 22.0);
         l.status_update_btn = Rect::new(width - 92.0, status_y + 3.0, 26.0, 22.0);
+        l.status_restore_btn = Rect::new(width - 120.0, status_y + 3.0, 26.0, 22.0);
 
         let loc = self.tab().location.clone();
         let view_mode = self.tab().view_mode;
@@ -2464,6 +2487,19 @@ impl ExplorerUi {
     pub fn hit_test(&self, x: f32, y: f32) -> HitTarget {
         let l = &self.layout;
 
+        if self.restore_dialog_open {
+            if l.restore_dialog_confirm.contains(x, y) {
+                return HitTarget::RestoreDialogConfirm;
+            }
+            if l.restore_dialog_cancel.contains(x, y) || l.restore_dialog_close.contains(x, y) {
+                return HitTarget::RestoreDialogCancel;
+            }
+            if !l.restore_dialog_rect.contains(x, y) {
+                return HitTarget::RestoreDialogBackdrop;
+            }
+            return HitTarget::None;
+        }
+
         if self.update_dialog_version.is_some() {
             if l.update_dialog_install.contains(x, y) {
                 return HitTarget::UpdateDialogInstall;
@@ -2616,6 +2652,9 @@ impl ExplorerUi {
         }
         if l.status_update_btn.contains(x, y) {
             return HitTarget::StatusUpdateBtn;
+        }
+        if l.status_restore_btn.contains(x, y) {
+            return HitTarget::StatusRestoreBtn;
         }
 
         for (r, idx) in &l.col_resizers {
@@ -2770,6 +2809,9 @@ impl ExplorerUi {
         }
         if self.update_dialog_version.is_some() {
             self.render_update_dialog(surface, core);
+        }
+        if self.restore_dialog_open {
+            self.render_restore_dialog(surface, core);
         }
         if self.dropdown != DropdownKind::None {
             self.render_popover(surface, core);
@@ -4681,18 +4723,22 @@ impl ExplorerUi {
         };
         let summary = if let Some(msg) = &self.update_status_msg {
             format!("{}  •  {}", summary, msg)
+        } else if self.hover == HitTarget::StatusRestoreBtn {
+            format!("{}  •  {}", summary, t("Restore default Windows Explorer"))
+        } else if self.hover == HitTarget::StatusUpdateBtn {
+            format!("{}  •  {}", summary, t("Check for updates"))
         } else {
             summary
         };
 
         let text_w = (core.measure_text_width(&summary, TextStyle::Caption) + 12.0)
-            .min((sr.w - 250.0).max(80.0));
+            .min((sr.w - 280.0).max(80.0));
         surface.draw_text(&summary, Rect::new(14.0, sr.y, text_w, sr.h).to_d2d(), TextStyle::Caption, p.text_secondary, core);
 
         if let Some(branch) = &self.git_branch {
             let label = format!("git: {}", branch);
             let bw = (core.measure_text_width(&label, TextStyle::Caption) + 18.0).clamp(56.0, 180.0);
-            let bx = (14.0 + text_w + 10.0).min(sr.w - 110.0 - bw);
+            let bx = (14.0 + text_w + 10.0).min(sr.w - 138.0 - bw);
             if bx > 14.0 + text_w + 2.0 {
                 let br = Rect::new(bx, sr.y + 4.0, bw, sr.h - 8.0);
                 surface.fill_rounded_rect(br.to_d2d(), 10.0, p.accent_wash);
@@ -4700,6 +4746,37 @@ impl ExplorerUi {
                 surface.draw_text(&label, Rect::new(br.x + 9.0, br.y, br.w - 18.0, br.h).to_d2d(), TextStyle::Caption, p.accent, core);
             }
         }
+
+        let rb = self.layout.status_restore_btn;
+        let rb_hover = self.hover == HitTarget::StatusRestoreBtn;
+        if rb_hover {
+            surface.fill_rounded_rect(
+                rb.to_d2d(),
+                4.0,
+                windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F {
+                    r: 0.77,
+                    g: 0.17,
+                    b: 0.11,
+                    a: 0.85,
+                },
+            );
+        }
+        surface.draw_text(
+            glyph::CLOSE,
+            rb.to_d2d(),
+            TextStyle::Glyph10,
+            if rb_hover {
+                windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F {
+                    r: 1.0,
+                    g: 1.0,
+                    b: 1.0,
+                    a: 1.0,
+                }
+            } else {
+                p.text_secondary
+            },
+            core,
+        );
 
         let ub = self.layout.status_update_btn;
         if self.hover == HitTarget::StatusUpdateBtn || self.update_ready_version.is_some() {
@@ -5314,6 +5391,135 @@ impl ExplorerUi {
                 btn_install.y,
                 btn_install.w,
                 btn_install.h,
+            )
+            .to_d2d(),
+            TextStyle::SemiBold,
+            white,
+            core,
+        );
+    }
+
+    fn render_restore_dialog(&self, surface: &WindowSurface, core: &GraphicsCore) {
+        let p = self.palette;
+        let w = self.layout.width;
+        let h = surface.height_dip();
+
+        let scrim = windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 0.45,
+        };
+        surface.fill_rect(Rect::new(0.0, 0.0, w, h).to_d2d(), scrim);
+
+        let ur = self.layout.restore_dialog_rect;
+        let cr = self.layout.restore_dialog_close;
+        let btn_cancel = self.layout.restore_dialog_cancel;
+        let btn_confirm = self.layout.restore_dialog_confirm;
+
+        let danger = windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F {
+            r: 0.80,
+            g: 0.22,
+            b: 0.16,
+            a: 1.0,
+        };
+        let danger_wash = windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F {
+            r: 0.80,
+            g: 0.22,
+            b: 0.16,
+            a: 0.16,
+        };
+
+        surface.fill_rounded_rect(
+            Rect::new(ur.x + 2.0, ur.y + 8.0, ur.w, ur.h).to_d2d(),
+            12.0,
+            p.shadow,
+        );
+        surface.fill_rounded_rect(ur.to_d2d(), 12.0, p.popover_bg);
+        surface.stroke_rounded_rect(ur.to_d2d(), 12.0, p.stroke_control, 1.0);
+
+        if self.hover == HitTarget::RestoreDialogCancel && cr.w > 0.0 {
+            surface.fill_rounded_rect(cr.to_d2d(), 5.0, p.hover_bg);
+        }
+        surface.draw_text(glyph::CLOSE, cr.to_d2d(), TextStyle::Glyph10, p.text_secondary, core);
+
+        let badge = Rect::new(ur.x + 24.0, ur.y + 24.0, 38.0, 38.0);
+        surface.fill_rounded_rect(badge.to_d2d(), 9.0, danger_wash);
+        surface.stroke_rounded_rect(badge.to_d2d(), 9.0, danger, 1.0);
+        surface.draw_text(glyph::CLOSE, badge.to_d2d(), TextStyle::Glyph14, danger, core);
+
+        let title = t("Restore Windows Explorer");
+        let title_x = ur.x + 74.0;
+        let title_w = (ur.right() - 48.0 - title_x).max(120.0);
+        surface.draw_text(
+            title,
+            Rect::new(title_x, ur.y + 30.0, title_w, 26.0).to_d2d(),
+            TextStyle::SemiBold,
+            p.text_primary,
+            core,
+        );
+
+        surface.draw_text(
+            t("Windows 11 File Explorer will be restored as the default file manager and Rustplorer will close."),
+            Rect::new(ur.x + 26.0, ur.y + 82.0, ur.w - 52.0, 56.0).to_d2d(),
+            TextStyle::BodyCenterWrap,
+            p.text_secondary,
+            core,
+        );
+
+        let fy = ur.bottom() - 56.0;
+        surface.draw_line(ur.x + 1.0, fy, ur.right() - 1.0, fy, p.divider, 1.0);
+
+        let cancel_hover = self.hover == HitTarget::RestoreDialogCancel;
+        surface.fill_rounded_rect(
+            btn_cancel.to_d2d(),
+            6.0,
+            if cancel_hover { p.hover_bg } else { p.input_bg },
+        );
+        surface.stroke_rounded_rect(btn_cancel.to_d2d(), 6.0, p.stroke_control, 1.0);
+        let cancel_lbl = t("Cancel");
+        let cw = core.measure_text_width(cancel_lbl, TextStyle::SemiBold);
+        surface.draw_text(
+            cancel_lbl,
+            Rect::new(
+                btn_cancel.x + ((btn_cancel.w - cw) * 0.5).max(4.0),
+                btn_cancel.y,
+                btn_cancel.w,
+                btn_cancel.h,
+            )
+            .to_d2d(),
+            TextStyle::SemiBold,
+            p.text_primary,
+            core,
+        );
+
+        let confirm_hover = self.hover == HitTarget::RestoreDialogConfirm;
+        let btn_col = if confirm_hover {
+            windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F {
+                r: 0.88,
+                g: 0.27,
+                b: 0.20,
+                a: 1.0,
+            }
+        } else {
+            danger
+        };
+        surface.fill_rounded_rect(btn_confirm.to_d2d(), 6.0, btn_col);
+        let conf_lbl = t("Restore");
+        let rw = core.measure_text_width(conf_lbl, TextStyle::SemiBold);
+        let white = windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a: 1.0,
+        };
+        surface.draw_text(
+            conf_lbl,
+            Rect::new(
+                btn_confirm.x + ((btn_confirm.w - rw) * 0.5).max(4.0),
+                btn_confirm.y,
+                btn_confirm.w,
+                btn_confirm.h,
             )
             .to_d2d(),
             TextStyle::SemiBold,

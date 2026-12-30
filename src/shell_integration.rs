@@ -43,13 +43,14 @@ use windows::Win32::System::SystemServices::{MK_CONTROL, MK_LBUTTON, MK_SHIFT, M
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     DragQueryFileW, ExtractIconExW, IContextMenu, IShellFolder, IShellItemImageFactory,
-    SHBindToParent, SHCreateItemFromParsingName, SHEmptyRecycleBinW, SHFileOperationW,
-    SHFormatDrive, SHGetFileInfoW,
+    SHBindToParent, SHChangeNotify, SHCreateItemFromParsingName, SHEmptyRecycleBinW,
+    SHFileOperationW, SHFormatDrive, SHGetFileInfoW,
     SHGetStockIconInfo, SHOpenWithDialog, SHParseDisplayName, ShellExecuteExW,
     CMINVOKECOMMANDINFOEX, CMF_EXPLORE, CMF_NORMAL, DROPFILES, FOF_ALLOWUNDO,
     FOF_NOCONFIRMMKDIR, FOF_RENAMEONCOLLISION, FO_COPY, FO_DELETE, FO_MOVE, HDROP,
     OAIF_ALLOW_REGISTRATION, OAIF_EXEC, OPENASINFO, SEE_MASK_IDLIST, SEE_MASK_INVOKEIDLIST,
-    SEE_MASK_UNICODE, SHELLEXECUTEINFOW, SHFILEINFOW, SHFILEOPSTRUCTW, SHFMT_ID_DEFAULT,
+    SEE_MASK_UNICODE, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHELLEXECUTEINFOW, SHFILEINFOW,
+    SHFILEOPSTRUCTW, SHFMT_ID_DEFAULT,
     SHFMT_OPT, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_SMALLICON,
     SHGFI_USEFILEATTRIBUTES, SHGSI_ICON, SHGSI_LARGEICON, SHGSI_SMALLICON, SHSTOCKICONINFO,
     SIID_DESKTOPPC, SIID_FOLDER, SIID_IMAGEFILES, SIID_MYNETWORK, SIID_RECYCLER,
@@ -598,6 +599,56 @@ pub fn run_as_administrator(hwnd: HWND, path: &Path) {
     unsafe {
         let _ = ShellExecuteExW(&mut sei);
     }
+}
+
+/// Removes all HKCU Rustplorer default-handler registrations & autostart entry,
+/// notifies Windows Shell, and reopens stock Windows 11 File Explorer.
+pub fn restore_default_windows_explorer(reopen_arg: Option<&str>) {
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegDeleteTreeW, RegDeleteValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER,
+        KEY_SET_VALUE,
+    };
+
+    const KEYS: [&str; 9] = [
+        "Software\\Classes\\Folder\\shell\\open",
+        "Software\\Classes\\Folder\\shell\\explore",
+        "Software\\Classes\\Folder\\shell\\opennewwindow",
+        "Software\\Classes\\Folder\\shell\\opennewtab",
+        "Software\\Classes\\Folder\\shell\\opennewprocess",
+        "Software\\Classes\\Directory\\shell\\open",
+        "Software\\Classes\\Directory\\shell\\opennewwindow",
+        "Software\\Classes\\CLSID\\{8A4E6F10-7C2B-4F31-9B45-2E8C7D1A90F3}",
+        "Software\\Classes\\CLSID\\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}",
+    ];
+
+    unsafe {
+        for sub in KEYS {
+            let wide = to_wide_null(sub);
+            let _ = RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(wide.as_ptr()));
+        }
+
+        let mut hkey = HKEY::default();
+        if RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+            None,
+            KEY_SET_VALUE,
+            &mut hkey,
+        )
+        .is_ok()
+        {
+            let _ = RegDeleteValueW(hkey, w!("Rustplorer"));
+            let _ = RegCloseKey(hkey);
+        }
+
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
+    }
+
+    let mut cmd = std::process::Command::new("explorer.exe");
+    if let Some(arg) = reopen_arg {
+        cmd.arg(arg);
+    }
+    let _ = cmd.spawn();
 }
 
 /// Opens the native Windows Properties dialog for a file or folder (`Alt+Enter`).

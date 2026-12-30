@@ -282,6 +282,12 @@ pub fn t(en: &'static str) -> &'static str {
         "Update now" => "Şimdi Güncelle",
         "Later" => "Sonra",
         "Updated" => "Güncellendi",
+        "Restore Windows Explorer" => "Windows Gezgini'ne Dön",
+        "Windows 11 File Explorer will be restored as the default file manager and Rustplorer will close." => "Varsayılan dosya gezgini olarak Windows 11 Dosya Gezgini'ne geri dönülecek ve Rustplorer kapatılacak.",
+        "Restore" => "Geri Dön",
+        "Cancel" => "İptal",
+        "Check for updates" => "Güncellemeleri kontrol et",
+        "Restore default Windows Explorer" => "Varsayılan Windows Gezgini'ne dön",
 
         _ => en,
     }

@@ -69,8 +69,8 @@ use crate::shell_integration::{
     open_advanced_sharing_settings, open_computer_management, open_folder_options,
     open_in_terminal, open_in_vscode, open_network_and_sharing_center, open_path,
     open_shell_pidl, open_this_pc_properties, open_with_dialog,
-    paste_clipboard_files, run_as_administrator, set_clipboard_files, set_clipboard_text,
-    share_paths,
+    paste_clipboard_files, restore_default_windows_explorer, run_as_administrator,
+    set_clipboard_files, set_clipboard_text, share_paths,
     empty_recycle_bin, show_native_shell_context_menu, show_native_shell_context_menu_pidl,
     show_properties, start_ole_file_drag, DragHoverPayload, DropPayload,
     ExplorerDropTarget, WM_EXPLORER_DRAG_LEAVE, WM_EXPLORER_DRAG_OVER, WM_EXPLORER_DROP_FILES,
@@ -118,6 +118,7 @@ enum DeferredAction {
     OpenComputerManagement,
     OpenThisPcProperties,
     ApplyStagedUpdate { staged_dir: PathBuf },
+    RestoreDefaultExplorer,
     DeletePaths { paths: Vec<PathBuf>, permanent: bool },
     RecycleUndo(Vec<PathBuf>),
     MoveBack(Vec<(PathBuf, PathBuf)>),
@@ -1400,6 +1401,13 @@ impl WindowController {
                         .push(DeferredAction::ApplyStagedUpdate { staged_dir: dir });
                 }
             }
+            HitTarget::RestoreDialogCancel | HitTarget::RestoreDialogBackdrop => {
+                self.ui.restore_dialog_open = false;
+            }
+            HitTarget::RestoreDialogConfirm => {
+                self.ui.restore_dialog_open = false;
+                self.deferred.push(DeferredAction::RestoreDefaultExplorer);
+            }
             HitTarget::Toolbar(action) => match action {
                 ToolbarAction::New => self.ui.dropdown = DropdownKind::NewMenu,
                 ToolbarAction::Cut => self.trigger_copy(true),
@@ -1717,6 +1725,9 @@ impl WindowController {
                         Some(crate::i18n::t("Checking for updates...").to_string());
                     spawn_update_check(self.hwnd, true);
                 }
+            }
+            HitTarget::StatusRestoreBtn => {
+                self.ui.restore_dialog_open = true;
             }
             HitTarget::None | HitTarget::TitleBarDragArea => {}
         }
@@ -2266,6 +2277,20 @@ impl WindowController {
         }
         if ctrl && shift && vk == (b'Q' as u16) {
             self.deferred.push(DeferredAction::QuitProcess);
+            return true;
+        }
+        if self.ui.restore_dialog_open {
+            if vk == VK_ESCAPE.0 {
+                self.ui.restore_dialog_open = false;
+                self.render();
+                return true;
+            }
+            if vk == VK_RETURN.0 {
+                self.ui.restore_dialog_open = false;
+                self.deferred.push(DeferredAction::RestoreDefaultExplorer);
+                self.render();
+                return true;
+            }
             return true;
         }
         if self.ui.update_dialog_version.is_some() {
@@ -2821,6 +2846,23 @@ fn execute_deferred(
                     unsafe {
                         let _ = DestroyWindow(hwnd);
                     }
+                }
+            }
+            DeferredAction::RestoreDefaultExplorer => {
+                let reopen_arg = ctrl_rc.try_borrow().ok().and_then(|c| {
+                    match &c.ui.tab().location {
+                        Location::Directory(p) => Some(p.to_string_lossy().to_string()),
+                        Location::ThisPc => {
+                            Some("shell:::{20D04FE0-3AEA-1069-A2D8-08002B30309D}".to_string())
+                        }
+                        Location::Gallery => Some("gallery".to_string()),
+                        Location::Network => Some("network".to_string()),
+                        _ => None,
+                    }
+                });
+                restore_default_windows_explorer(reopen_arg.as_deref());
+                unsafe {
+                    let _ = DestroyWindow(hwnd);
                 }
             }
             DeferredAction::DeletePaths { paths, permanent } => {
