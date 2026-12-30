@@ -1,0 +1,10 @@
+/target
+*.exe
+*.pdb
+*.ico
+*.res
+*.rc
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
