@@ -649,6 +649,31 @@ pub fn restore_default_windows_explorer(reopen_arg: Option<&str>) {
         cmd.arg(arg);
     }
     let _ = cmd.spawn();
+
+    // Remove the self-installed copy in %LOCALAPPDATA%\Rustplorer\app after this process exits.
+    if let Some(base) = std::env::var_os("LOCALAPPDATA") {
+        let app_dir = PathBuf::from(base).join("Rustplorer").join("app");
+        if app_dir.exists() {
+            use std::os::windows::process::CommandExt;
+            let pid = std::process::id();
+            let escaped = app_dir.to_string_lossy().replace('\'', "''");
+            let ps_cmd = format!(
+                "try {{ Wait-Process -Id {} -Timeout 10 -ErrorAction SilentlyContinue }} catch {{}}; Start-Sleep -Milliseconds 350; Remove-Item -LiteralPath '{}' -Recurse -Force -ErrorAction SilentlyContinue",
+                pid, escaped
+            );
+            let _ = std::process::Command::new("powershell.exe")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-Command",
+                    &ps_cmd,
+                ])
+                .creation_flags(0x0800_0000)
+                .spawn();
+        }
+    }
 }
 
 /// Opens the native Windows Properties dialog for a file or folder (`Alt+Enter`).

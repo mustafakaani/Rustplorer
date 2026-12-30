@@ -81,10 +81,10 @@ Measured live on the same folders (`Videos` and `Documents`) comparing **stock W
 
 ## Installation & Default Explorer Setup
 
-1. Download **`Rustplorer-v1.0.0-win64.zip`** from the [Releases](https://github.com/mustafakaani/Rustplorer/releases) page and extract it to a permanent folder.
+1. Download **`Rustplorer-v1.0.0-win64.zip`** from the [Releases](https://github.com/mustafakaani/Rustplorer/releases) page and extract it anywhere (even a temporary folder).
 2. Run **`Rustplorer.exe`** directly to try it in standalone mode.
-3. *(Optional)* Double-click **`Set_Default_Explorer.bat`** to register Rustplorer as your default folder handler via HKCU COM `DelegateExecute`, take over the **pinned Taskbar File Explorer slot** (zero duplicate icon), route **Jump List pinned folders** and **`Win+E`** directly to Rustplorer, **migrate all your Windows Quick Access pinned folders**, **seamlessly close any open Windows Explorer window and reopen Rustplorer in the exact same folder**, and enable warm-standby autostart at sign-in.
-4. To revert folders, Jump Lists, the Taskbar slot, and **`Win+E`** back to stock Windows 11 File Explorer at any time, simply click the **`×` (Restore Windows Explorer)** button in the bottom-right status bar right next to the **Check for updates** button (no separate restore script needed!).
+3. *(Optional)* Double-click **`Set_Default_Explorer.bat`** to **install `Rustplorer.exe` cleanly into `%LOCALAPPDATA%\Rustplorer\app`** (so you can safely delete both the `.zip` and the extracted folder afterwards!), register it as your default folder handler via HKCU COM `DelegateExecute`, take over the **pinned Taskbar File Explorer slot** (zero duplicate icon), route **Jump List pinned folders** and **`Win+E`** directly to Rustplorer, **migrate all your Windows Quick Access pinned folders**, **seamlessly close any open Windows Explorer window and reopen Rustplorer in the exact same folder**, and enable warm-standby autostart at sign-in.
+4. To revert folders, Jump Lists, the Taskbar slot, and **`Win+E`** back to stock Windows 11 File Explorer at any time, simply click the **`×` (Restore Windows Explorer)** button in the bottom-right status bar right next to the **Check for updates** button. It restores stock Explorer and **automatically deletes `%LOCALAPPDATA%\Rustplorer\app`** cleanly!
 
 > In this source repository, `Set_Default_Explorer.bat` and `set-default-explorer.ps1` are stored under `scripts/`. When packaging a release, place `Set_Default_Explorer.bat` next to `Rustplorer.exe` (keeping `scripts/set-default-explorer.ps1` inside `scripts/`).
 

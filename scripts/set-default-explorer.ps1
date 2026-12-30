@@ -9,8 +9,26 @@ if (-not (Test-Path $exePath)) {
     Write-Error "Rustplorer.exe not found at: $exePath"
     exit 1
 }
-$exe = (Resolve-Path $exePath).Path
+$srcExe = (Resolve-Path $exePath).Path
 $batDir = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+
+# Stop any running Rustplorer instance before installing/updating the self-contained copy.
+& $srcExe --quit 2>$null | Out-Null
+for ($i = 0; $i -lt 15; $i++) {
+    if (-not (Get-Process Rustplorer -ErrorAction SilentlyContinue)) { break }
+    Start-Sleep -Milliseconds 100
+}
+Get-Process -Name Rustplorer -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 200
+
+# Install Rustplorer.exe into %LOCALAPPDATA%\Rustplorer\app so users can safely delete the ZIP & extracted folder.
+$installDir = Join-Path $env:LOCALAPPDATA "Rustplorer\app"
+New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+$exe = Join-Path $installDir "Rustplorer.exe"
+if (-not $srcExe.Equals($exe, [System.StringComparison]::OrdinalIgnoreCase)) {
+    Copy-Item -Path $srcExe -Destination $exe -Force
+    Write-Output "Installed: $exe"
+}
 $cmd = "`"$exe`" `"%1`""
 
 # 1. Detect & close any open stock Windows Explorer window (preferring the folder containing this script).
@@ -116,13 +134,7 @@ public static extern void SHChangeNotify(int wEventId, int uFlags, System.IntPtr
     [Win32.ShellNotify]::SHChangeNotify(0x08000000, 0x0000, [IntPtr]::Zero, [IntPtr]::Zero)
 } catch {}
 
-# 4. Restart Rustplorer cleanly so it adopts Microsoft.Windows.Explorer AppUserModelID immediately.
-& $exe --quit 2>$null | Out-Null
-for ($i = 0; $i -lt 15; $i++) {
-    if (-not (Get-Process Rustplorer -ErrorAction SilentlyContinue)) { break }
-    Start-Sleep -Milliseconds 100
-}
-
+# 4. Launch installed Rustplorer so it adopts Microsoft.Windows.Explorer AppUserModelID immediately.
 if ($openDir) {
     Start-Process -FilePath $exe -ArgumentList "`"$openDir`""
 } else {

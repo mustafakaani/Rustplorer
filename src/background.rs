@@ -764,7 +764,7 @@ pub fn launch_staged_update_and_restart(
          Start-Sleep -Milliseconds 350\r\n\
          $staged = '{staged}'\r\n\
          $dest = '{dest}'\r\n\
-         Copy-Item -Path (Join-Path $staged '*') -Destination $dest -Recurse -Force\r\n\
+         Copy-Item -Path (Join-Path $staged 'Rustplorer.exe') -Destination (Join-Path $dest 'Rustplorer.exe') -Force\r\n\
          {start_line}\r\n\
          Start-Sleep -Milliseconds 500\r\n\
          Remove-Item -Path '{base}' -Recurse -Force -ErrorAction SilentlyContinue\r\n",
