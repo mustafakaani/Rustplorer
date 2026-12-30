@@ -694,7 +694,8 @@ pub struct LayoutCache {
     pub close_btn: Rect,
     pub tabs: Vec<(Rect, Rect)>,
     pub tab_viewport: Rect,
-    pub tab_max_scroll: f32,
+    pub tab_max_first: usize,
+    pub tab_step_w: f32,
     pub new_tab_btn: Rect,
     pub tab_strip: Rect,
     pub nav_back: Rect,
@@ -845,11 +846,11 @@ pub struct ExplorerUi {
     pub tab_drag_start_x: f32,
     pub tab_drag_offset_x: f32,
 
-    pub tab_scroll_x: f32,
+    pub tab_first_visible: usize,
     pub ensure_active_tab_visible: bool,
     pub tab_pan_active: bool,
     pub tab_pan_start_x: f32,
-    pub tab_pan_start_scroll: f32,
+    pub tab_pan_start_first: usize,
     pub tab_pan_moved: bool,
     pub tab_pan_click_idx: Option<usize>,
 
@@ -963,11 +964,11 @@ impl ExplorerUi {
             tab_drag_index: None,
             tab_drag_start_x: 0.0,
             tab_drag_offset_x: 0.0,
-            tab_scroll_x: 0.0,
+            tab_first_visible: 0,
             ensure_active_tab_visible: false,
             tab_pan_active: false,
             tab_pan_start_x: 0.0,
-            tab_pan_start_scroll: 0.0,
+            tab_pan_start_first: 0,
             tab_pan_moved: false,
             tab_pan_click_idx: None,
             resizing_sidebar: false,
@@ -1091,7 +1092,7 @@ impl ExplorerUi {
         let settings = self.explorer_settings;
         self.tabs = vec![TabState::new(Location::Home, settings, &self.folder_views)];
         self.active_tab = 0;
-        self.tab_scroll_x = 0.0;
+        self.tab_first_visible = 0;
         self.ensure_active_tab_visible = false;
         self.tab_pan_active = false;
         self.tab_pan_moved = false;
@@ -1456,31 +1457,40 @@ impl ExplorerUi {
         l.tab_viewport = Rect::new(tab_start_x, 0.0, viewport_w, TAB_BAR_H);
 
         let gap = 2.0;
-        let tab_count = self.tabs.len().max(1) as f32;
-        let ideal_w = (viewport_w - gap * (tab_count - 1.0)) / tab_count;
-        let tab_w = ideal_w.clamp(112.0, 226.0);
-        let content_w = self.tabs.len() as f32 * tab_w
-            + (self.tabs.len().saturating_sub(1) as f32) * gap;
-        let max_scroll = (content_w - viewport_w).max(0.0);
-        l.tab_max_scroll = max_scroll;
+        let min_tab_w = 112.0;
+        let max_visible = (((viewport_w + gap) / (min_tab_w + gap)).floor() as usize).max(1);
+        let visible_count = self.tabs.len().min(max_visible).max(1);
+        let tab_w = ((viewport_w - gap * (visible_count as f32 - 1.0)) / visible_count as f32)
+            .min(226.0)
+            .max(60.0);
+        let max_first = self.tabs.len().saturating_sub(max_visible);
+        l.tab_max_first = max_first;
+        l.tab_step_w = tab_w + gap;
 
-        self.tab_scroll_x = self.tab_scroll_x.clamp(0.0, max_scroll);
+        self.tab_first_visible = self.tab_first_visible.min(max_first);
         if self.ensure_active_tab_visible {
-            let a_left = self.active_tab as f32 * (tab_w + gap);
-            let a_right = a_left + tab_w;
-            if a_left < self.tab_scroll_x {
-                self.tab_scroll_x = a_left;
-            } else if a_right > self.tab_scroll_x + viewport_w {
-                self.tab_scroll_x = (a_right - viewport_w).min(max_scroll);
+            if self.active_tab < self.tab_first_visible {
+                self.tab_first_visible = self.active_tab;
+            } else if self.active_tab >= self.tab_first_visible + max_visible {
+                self.tab_first_visible = (self.active_tab + 1)
+                    .saturating_sub(max_visible)
+                    .min(max_first);
             }
             self.ensure_active_tab_visible = false;
         }
 
+        let vis_start = self.tab_first_visible;
+        let vis_end = (vis_start + visible_count).min(self.tabs.len());
         let tab_y = 6.0;
         let tab_h = TAB_BAR_H - 6.0;
 
         for i in 0..self.tabs.len() {
-            let mut tx = tab_start_x + i as f32 * (tab_w + gap) - self.tab_scroll_x;
+            if i < vis_start || i >= vis_end {
+                l.tabs.push((Rect::default(), Rect::default()));
+                continue;
+            }
+            let slot = i - vis_start;
+            let mut tx = tab_start_x + slot as f32 * (tab_w + gap);
             if self.tab_drag_index == Some(i) {
                 tx += self.tab_drag_offset_x;
             }
@@ -1489,8 +1499,9 @@ impl ExplorerUi {
             l.tabs.push((rect, close_r));
         }
 
-        let new_tab_x = (tab_start_x + content_w - self.tab_scroll_x + 6.0)
-            .min(viewport_right + 6.0);
+        let shown_count = vis_end.saturating_sub(vis_start);
+        let shown_w = shown_count as f32 * tab_w + (shown_count.saturating_sub(1) as f32) * gap;
+        let new_tab_x = (tab_start_x + shown_w + 6.0).min(viewport_right + 6.0);
         l.new_tab_btn = Rect::new(new_tab_x, tab_y + 2.0, 28.0, 28.0);
         l.tab_strip = Rect::new(0.0, 0.0, l.min_btn.x, TAB_BAR_H);
 
@@ -2405,6 +2416,9 @@ impl ExplorerUi {
         }
         if l.tab_viewport.contains(x, y) {
             for (i, (tr, cr)) in l.tabs.iter().enumerate().rev() {
+                if tr.w <= 0.0 {
+                    continue;
+                }
                 if cr.contains(x, y) {
                     return HitTarget::TabClose(i);
                 }
@@ -2686,10 +2700,7 @@ impl ExplorerUi {
         surface.push_clip(Rect::new(vp.x - 2.0, 0.0, vp.w + 4.0, TAB_BAR_H).to_d2d());
         for pass_active in [false, true] {
             for (i, (tr, cr, title, loc, is_active)) in tabs_info.iter().enumerate() {
-                if *is_active != pass_active {
-                    continue;
-                }
-                if tr.right() < vp.x - 4.0 || tr.x > vp.right() + 4.0 {
+                if *is_active != pass_active || tr.w <= 0.0 {
                     continue;
                 }
                 let is_hover = self.hover == HitTarget::Tab(i) || self.hover == HitTarget::TabClose(i);
@@ -2745,14 +2756,12 @@ impl ExplorerUi {
 
         let w = self.layout.width;
         if let Some((tr, _, _, _, _)) = tabs_info.get(self.active_tab) {
-            let vis_l = tr.x.clamp(vp.x, vp.right());
-            let vis_r = tr.right().clamp(vp.x, vp.right());
-            if vis_r > vis_l {
-                if vis_l > 0.0 {
-                    surface.draw_line(0.0, TAB_BAR_H + 0.5, vis_l, TAB_BAR_H + 0.5, p.stroke_card, 1.0);
+            if tr.w > 0.0 {
+                if tr.x > 0.0 {
+                    surface.draw_line(0.0, TAB_BAR_H + 0.5, tr.x, TAB_BAR_H + 0.5, p.stroke_card, 1.0);
                 }
-                if vis_r < w {
-                    surface.draw_line(vis_r, TAB_BAR_H + 0.5, w, TAB_BAR_H + 0.5, p.stroke_card, 1.0);
+                if tr.right() < w {
+                    surface.draw_line(tr.right(), TAB_BAR_H + 0.5, w, TAB_BAR_H + 0.5, p.stroke_card, 1.0);
                 }
             } else {
                 surface.draw_line(0.0, TAB_BAR_H + 0.5, w, TAB_BAR_H + 0.5, p.stroke_card, 1.0);

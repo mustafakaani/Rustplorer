@@ -1027,13 +1027,19 @@ impl WindowController {
 
         if self.ui.tab_pan_active {
             let dx = x - self.ui.tab_pan_start_x;
-            if dx.abs() > 4.0 {
+            if dx.abs() > 6.0 {
                 self.ui.tab_pan_moved = true;
             }
             if self.ui.tab_pan_moved {
-                self.ui.tab_scroll_x = (self.ui.tab_pan_start_scroll - dx)
-                    .clamp(0.0, self.ui.layout.tab_max_scroll);
-                self.render();
+                let step_px = (self.ui.layout.tab_step_w * 0.65).max(48.0);
+                let delta_tabs = (-dx / step_px).round() as isize;
+                let next_first = (self.ui.tab_pan_start_first as isize + delta_tabs)
+                    .clamp(0, self.ui.layout.tab_max_first as isize)
+                    as usize;
+                if next_first != self.ui.tab_first_visible {
+                    self.ui.tab_first_visible = next_first;
+                    self.render();
+                }
             }
             return;
         }
@@ -1172,10 +1178,10 @@ impl WindowController {
                 }
             }
             HitTarget::Tab(i) => {
-                if self.ui.layout.tab_max_scroll > 0.5 {
+                if self.ui.layout.tab_max_first > 0 {
                     self.ui.tab_pan_active = true;
                     self.ui.tab_pan_start_x = x;
-                    self.ui.tab_pan_start_scroll = self.ui.tab_scroll_x;
+                    self.ui.tab_pan_start_first = self.ui.tab_first_visible;
                     self.ui.tab_pan_moved = false;
                     self.ui.tab_pan_click_idx = Some(i);
                     unsafe {
@@ -3144,10 +3150,13 @@ unsafe extern "system" fn main_wndproc(
                     let mx = c.to_dip(pt.x as f32);
                     let my = c.to_dip(pt.y as f32);
                     if c.ui.layout.tab_strip.contains(mx, my) {
-                        if c.ui.layout.tab_max_scroll > 0.0 {
-                            let step = -delta * 0.65;
-                            c.ui.tab_scroll_x = (c.ui.tab_scroll_x + step)
-                                .clamp(0.0, c.ui.layout.tab_max_scroll);
+                        if c.ui.layout.tab_max_first > 0 {
+                            if delta > 0.0 {
+                                c.ui.tab_first_visible = c.ui.tab_first_visible.saturating_sub(1);
+                            } else if delta < 0.0 {
+                                c.ui.tab_first_visible = (c.ui.tab_first_visible + 1)
+                                    .min(c.ui.layout.tab_max_first);
+                            }
                             c.render();
                         }
                     } else if c.ui.layout.sidebar_rect.contains(mx, my) {
