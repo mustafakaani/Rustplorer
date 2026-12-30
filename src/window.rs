@@ -66,7 +66,8 @@ use crate::shell_integration::{
     open_advanced_sharing_settings, open_computer_management, open_folder_options,
     open_in_terminal, open_in_vscode, open_network_and_sharing_center, open_path,
     open_shell_pidl, open_this_pc_properties, open_with_dialog,
-    paste_clipboard_files, set_clipboard_files, set_clipboard_text, share_paths,
+    paste_clipboard_files, run_as_administrator, set_clipboard_files, set_clipboard_text,
+    share_paths,
     empty_recycle_bin, show_native_shell_context_menu, show_native_shell_context_menu_pidl,
     show_properties, start_ole_file_drag, DragHoverPayload, DropPayload,
     ExplorerDropTarget, WM_EXPLORER_DRAG_LEAVE, WM_EXPLORER_DRAG_OVER, WM_EXPLORER_DROP_FILES,
@@ -89,6 +90,7 @@ enum UndoOp {
 
 enum DeferredAction {
     OpenPath(PathBuf),
+    RunAsAdmin(PathBuf),
     OpenWith(PathBuf),
     OpenInNewWindow(PathBuf),
     OpenInTerminal(PathBuf),
@@ -769,6 +771,11 @@ impl WindowController {
                 }
                 _ => {}
             },
+            ContextMenuAction::RunAsAdmin => {
+                if let ContextMenuTarget::Item { path, .. } = res.target {
+                    self.deferred.push(DeferredAction::RunAsAdmin(path));
+                }
+            }
             ContextMenuAction::OpenWith => {
                 if let ContextMenuTarget::Item { path, .. } = res.target {
                     self.deferred.push(DeferredAction::OpenWith(path));
@@ -2412,6 +2419,7 @@ fn execute_deferred(
     for action in actions {
         match action {
             DeferredAction::OpenPath(path) => open_path(hwnd, &path),
+            DeferredAction::RunAsAdmin(path) => run_as_administrator(hwnd, &path),
             DeferredAction::OpenWith(path) => open_with_dialog(hwnd, &path),
             DeferredAction::OpenInNewWindow(path) => {
                 if let Ok(exe) = std::env::current_exe() {

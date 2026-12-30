@@ -85,6 +85,7 @@ pub mod glyph {
     pub const EXTRACT: &str = "\u{E8DE}";
     pub const CODE: &str = "\u{E943}";
     pub const HASH: &str = "\u{E8D7}";
+    pub const SHIELD: &str = "\u{EA18}";
 }
 
 #[derive(Debug, Clone, Copy, Default)]

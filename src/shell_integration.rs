@@ -569,6 +569,37 @@ pub fn open_path(hwnd: HWND, path: &Path) {
     }
 }
 
+/// Returns true for file extensions that support "Run as administrator" (`runas` verb).
+pub fn is_runas_ext(ext: &str) -> bool {
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "exe" | "bat" | "cmd" | "com" | "msi" | "msc" | "lnk"
+    )
+}
+
+/// Launches an executable/script/shortcut elevated via UAC (`runas` verb).
+pub fn run_as_administrator(hwnd: HWND, path: &Path) {
+    let wide = to_wide_null(&path.to_string_lossy());
+    let dir_wide = path.parent().map(|p| to_wide_null(&p.to_string_lossy()));
+    let lp_dir = dir_wide
+        .as_ref()
+        .map(|d| PCWSTR(d.as_ptr()))
+        .unwrap_or(PCWSTR::null());
+    let mut sei = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: 0,
+        hwnd,
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(wide.as_ptr()),
+        lpDirectory: lp_dir,
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    unsafe {
+        let _ = ShellExecuteExW(&mut sei);
+    }
+}
+
 /// Opens the native Windows Properties dialog for a file or folder (`Alt+Enter`).
 pub fn show_properties(hwnd: HWND, path: &Path) {
     let wide = to_wide_null(&path.to_string_lossy());

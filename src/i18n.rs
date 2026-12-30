@@ -272,6 +272,7 @@ pub fn t(en: &'static str) -> &'static str {
         "Manage" => "Yönet",
         "Expand" => "Genişlet",
         "Collapse" => "Daralt",
+        "Run as administrator" => "Yönetici olarak çalıştır",
 
         _ => en,
     }

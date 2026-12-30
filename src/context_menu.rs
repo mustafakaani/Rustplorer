@@ -69,6 +69,7 @@ pub enum ContextMenuAction {
     Share,
     Delete,
     Open,
+    RunAsAdmin,
     OpenWith,
     OpenInNewTab,
     OpenInNewWindow,
@@ -469,6 +470,20 @@ fn build_menu_layout(target: &ContextMenuTarget, width: f32) -> (Vec<StripButton
                 add_item(&mut rows, &mut y, glyph::TERMINAL, t("Open in Terminal").into(), "", ContextMenuAction::OpenInTerminal);
                 add_item(&mut rows, &mut y, glyph::CODE, t("Open in VS Code").into(), "", ContextMenuAction::OpenInVsCode);
             } else {
+                let ext = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("");
+                if crate::shell_integration::is_runas_ext(ext) {
+                    add_item(
+                        &mut rows,
+                        &mut y,
+                        glyph::SHIELD,
+                        t("Run as administrator").into(),
+                        "",
+                        ContextMenuAction::RunAsAdmin,
+                    );
+                }
                 add_item(&mut rows, &mut y, glyph::OPEN_WITH, t("Open with...").into(), "", ContextMenuAction::OpenWith);
                 add_item(&mut rows, &mut y, glyph::CODE, t("Open in VS Code").into(), "", ContextMenuAction::OpenInVsCode);
             }
