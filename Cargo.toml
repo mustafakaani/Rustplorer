@@ -1,6 +1,6 @@
 [package]
 name = "winrust-explorer"
-version = "1.0.2"
+version = "1.0.3"
 edition = "2021"
 description = "Rustplorer — Ultra-lightweight Windows 11 File Explorer replacement written in pure Rust with Direct2D/DirectWrite/DirectComposition and DWM Acrylic."
 license = "MIT"

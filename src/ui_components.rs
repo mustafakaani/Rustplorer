@@ -285,6 +285,7 @@ pub enum HitTarget {
     // Status bar
     StatusDetailsBtn,
     StatusGridBtn,
+    StatusUpdateBtn,
     // In-window popover
     PopoverItem(usize),
 }
@@ -739,6 +740,7 @@ pub struct LayoutCache {
     pub group_headers: Vec<(f32, String, usize)>,
     pub drive_cards: Vec<(usize, Rect)>,
     pub portable_cards: Vec<(usize, Rect)>,
+    pub this_pc_header_rect: Rect,
     pub home_cards: Vec<(usize, Rect)>,
     pub home_favorite_rows: Vec<(usize, Rect)>,
     pub home_shared_rows: Vec<(usize, Rect)>,
@@ -756,6 +758,7 @@ pub struct LayoutCache {
     pub status_rect: Rect,
     pub status_details_btn: Rect,
     pub status_grid_btn: Rect,
+    pub status_update_btn: Rect,
     pub popover_rect: Rect,
     pub popover_items: Vec<PopoverRow>,
 }
@@ -860,6 +863,10 @@ pub struct ExplorerUi {
 
     pub type_ahead: String,
     pub type_ahead_time: Instant,
+
+    pub update_checking: bool,
+    pub update_status_msg: Option<String>,
+    pub update_ready_version: Option<String>,
 
     pub layout: LayoutCache,
 }
@@ -976,6 +983,9 @@ impl ExplorerUi {
             dragging_scrollbar: None,
             type_ahead: String::new(),
             type_ahead_time: Instant::now(),
+            update_checking: false,
+            update_status_msg: None,
+            update_ready_version: None,
             layout: LayoutCache::default(),
         }
     }
@@ -1807,6 +1817,7 @@ impl ExplorerUi {
         l.status_rect = Rect::new(0.0, status_y, width, STATUS_BAR_H);
         l.status_grid_btn = Rect::new(width - 34.0, status_y + 3.0, 26.0, 22.0);
         l.status_details_btn = Rect::new(width - 62.0, status_y + 3.0, 26.0, 22.0);
+        l.status_update_btn = Rect::new(width - 92.0, status_y + 3.0, 26.0, 22.0);
 
         let loc = self.tab().location.clone();
         let view_mode = self.tab().view_mode;
@@ -1988,32 +1999,58 @@ impl ExplorerUi {
                 total_content_h = (gy + scroll_y - vp.y + 24.0).max(160.0);
             }
             Location::ThisPc => {
-                let gx_start = vp.x + 20.0;
-                let gy = vp.y + 44.0 - scroll_y;
-                let avail_w = (vp.w - 40.0).max(200.0);
-                let gap = 14.0;
                 let total_devs = self.drives.len() + self.portable_devices.len();
-                let dcols = ((avail_w + gap) / (260.0 + gap)).floor().max(1.0) as usize;
-                let dcard_w = ((avail_w - gap * (dcols as f32 - 1.0)) / dcols as f32)
-                    .clamp(220.0, 360.0);
-                let dcard_h = 78.0;
-                for pos in 0..total_devs {
-                    let row = pos / dcols;
-                    let col = pos % dcols;
-                    let r = Rect::new(
-                        gx_start + col as f32 * (dcard_w + gap),
-                        gy + row as f32 * (dcard_h + gap),
-                        dcard_w,
-                        dcard_h,
-                    );
-                    if pos < self.drives.len() {
-                        l.drive_cards.push((pos, r));
-                    } else {
-                        l.portable_cards.push((pos - self.drives.len(), r));
+                if matches!(view_mode, ViewMode::Details | ViewMode::List) {
+                    let row_w = (vp.w - 24.0).max(200.0);
+                    let row_h = 34.0;
+                    let gap = 2.0;
+                    l.this_pc_header_rect = Rect::new(vp.x + 12.0, vp.y + 38.0 - scroll_y, row_w, 26.0);
+                    let start_y = vp.y + 68.0 - scroll_y;
+                    for pos in 0..total_devs {
+                        let r = Rect::new(
+                            vp.x + 12.0,
+                            start_y + pos as f32 * (row_h + gap),
+                            row_w,
+                            row_h,
+                        );
+                        if pos < self.drives.len() {
+                            l.drive_cards.push((pos, r));
+                        } else {
+                            l.portable_cards.push((pos - self.drives.len(), r));
+                        }
                     }
+                    total_content_h = 68.0 + total_devs.max(1) as f32 * (row_h + gap) + 24.0;
+                } else {
+                    let gx_start = vp.x + 20.0;
+                    let gy = vp.y + 44.0 - scroll_y;
+                    let avail_w = (vp.w - 40.0).max(200.0);
+                    let gap = 14.0;
+                    let dcols = ((avail_w + gap) / (260.0 + gap)).floor().max(1.0) as usize;
+                    let dcard_w = ((avail_w - gap * (dcols as f32 - 1.0)) / dcols as f32)
+                        .clamp(220.0, 360.0);
+                    let dcard_h = if matches!(view_mode, ViewMode::LargeIcons | ViewMode::ExtraLargeIcons) {
+                        86.0
+                    } else {
+                        78.0
+                    };
+                    for pos in 0..total_devs {
+                        let row = pos / dcols;
+                        let col = pos % dcols;
+                        let r = Rect::new(
+                            gx_start + col as f32 * (dcard_w + gap),
+                            gy + row as f32 * (dcard_h + gap),
+                            dcard_w,
+                            dcard_h,
+                        );
+                        if pos < self.drives.len() {
+                            l.drive_cards.push((pos, r));
+                        } else {
+                            l.portable_cards.push((pos - self.drives.len(), r));
+                        }
+                    }
+                    let d_rows = ((total_devs.max(1) + dcols - 1) / dcols) as f32;
+                    total_content_h = 44.0 + d_rows * (dcard_h + gap) + 24.0;
                 }
-                let d_rows = ((total_devs.max(1) + dcols - 1) / dcols) as f32;
-                total_content_h = 44.0 + d_rows * (dcard_h + gap) + 24.0;
             }
             Location::Network => {
                 let gx_start = vp.x + 20.0;
@@ -2519,6 +2556,9 @@ impl ExplorerUi {
         }
         if l.status_grid_btn.contains(x, y) {
             return HitTarget::StatusGridBtn;
+        }
+        if l.status_update_btn.contains(x, y) {
+            return HitTarget::StatusUpdateBtn;
         }
 
         for (r, idx) in &l.col_resizers {
@@ -3792,6 +3832,27 @@ impl ExplorerUi {
 
         surface.draw_text(glyph::CHEVRON_DOWN, Rect::new(vp.x + 14.0, vp.y + 13.0 - scroll, 14.0, 22.0).to_d2d(), TextStyle::Glyph10, p.text_secondary, core);
         surface.draw_text(t("Devices and drives"), Rect::new(vp.x + 32.0, vp.y + 12.0 - scroll, 260.0, 24.0).to_d2d(), TextStyle::SemiBold, p.text_primary, core);
+        if matches!(self.tab().view_mode, ViewMode::Details | ViewMode::List) {
+            let hr = self.layout.this_pc_header_rect;
+            if hr.w > 0.0 {
+                surface.draw_line(hr.x, hr.bottom(), hr.right(), hr.bottom(), p.divider, 1.0);
+                let name_w = (hr.w * 0.34).max(150.0);
+                let type_w = (hr.w * 0.17).max(90.0);
+                let total_w = (hr.w * 0.14).max(76.0);
+                let free_w = (hr.w * 0.14).max(76.0);
+                let fs_w = (hr.w - name_w - type_w - total_w - free_w - 16.0).max(56.0);
+                let mut cx = hr.x + 8.0;
+                surface.draw_text(t("Name"), Rect::new(cx, hr.y, name_w, hr.h).to_d2d(), TextStyle::Caption, p.text_secondary, core);
+                cx += name_w;
+                surface.draw_text(t("Type"), Rect::new(cx, hr.y, type_w, hr.h).to_d2d(), TextStyle::Caption, p.text_secondary, core);
+                cx += type_w;
+                surface.draw_text(t("Total capacity"), Rect::new(cx, hr.y, total_w, hr.h).to_d2d(), TextStyle::Caption, p.text_secondary, core);
+                cx += total_w;
+                surface.draw_text(t("Free space"), Rect::new(cx, hr.y, free_w, hr.h).to_d2d(), TextStyle::Caption, p.text_secondary, core);
+                cx += free_w;
+                surface.draw_text(t("File system"), Rect::new(cx, hr.y, fs_w, hr.h).to_d2d(), TextStyle::Caption, p.text_secondary, core);
+            }
+        }
         self.render_drive_cards(surface, core);
         surface.pop_clip();
     }
@@ -3972,6 +4033,8 @@ impl ExplorerUi {
 
     fn render_drive_cards(&mut self, surface: &mut WindowSurface, core: &GraphicsCore) {
         let p = self.palette;
+        let is_list = matches!(self.tab().location, Location::ThisPc)
+            && matches!(self.tab().view_mode, ViewMode::Details | ViewMode::List);
         let cards = self.layout.drive_cards.clone();
         for (i, r) in cards {
             let Some(d) = self.drives.get(i).cloned() else {
@@ -3987,22 +4050,58 @@ impl ExplorerUi {
                 surface.stroke_rounded_rect(r.to_d2d(), 5.0, p.stroke_card, 1.0);
             }
             let icon_key = format!("__DRIVE__:{}", d.root.to_string_lossy());
-            surface.draw_shell_icon(&icon_key, true, Rect::new(r.x + 12.0, r.y + 16.0, 42.0, 42.0).to_d2d(), 1.0, core);
-            surface.draw_text(&d.display_name, Rect::new(r.x + 62.0, r.y + 12.0, r.w - 72.0, 20.0).to_d2d(), TextStyle::SemiBold, p.text_primary, core);
-
-            let bar = Rect::new(r.x + 62.0, r.y + 35.0, r.w - 74.0, 13.0);
-            surface.fill_rounded_rect(bar.to_d2d(), 2.0, p.meter_track);
-            if d.total_bytes > 0 {
-                if d.used_ratio >= 0.005 {
-                    let fill_col = if d.used_ratio > 0.90 { p.meter_warn } else { p.meter_fill };
-                    surface.fill_rounded_rect(Rect::new(bar.x, bar.y, bar.w * d.used_ratio.clamp(0.0, 1.0), bar.h).to_d2d(), 2.0, fill_col);
-                }
-                let subtitle = if is_tr() {
-                    format!("{} boş / {} toplam", format_size_exact(d.free_bytes), format_size_exact(d.total_bytes))
-                } else {
-                    format!("{} free of {}", format_size_exact(d.free_bytes), format_size_exact(d.total_bytes))
+            if is_list {
+                let name_w = (r.w * 0.34).max(150.0);
+                let type_w = (r.w * 0.17).max(90.0);
+                let total_w = (r.w * 0.14).max(76.0);
+                let free_w = (r.w * 0.14).max(76.0);
+                let fs_w = (r.w - name_w - type_w - total_w - free_w - 16.0).max(56.0);
+                let mut cx = r.x + 8.0;
+                surface.draw_shell_icon(&icon_key, false, Rect::new(cx, r.y + 7.0, 20.0, 20.0).to_d2d(), 1.0, core);
+                surface.draw_text(&d.display_name, Rect::new(cx + 28.0, r.y, (name_w - 34.0).max(40.0), r.h).to_d2d(), TextStyle::Body, p.text_primary, core);
+                cx += name_w;
+                let dtype = match d.drive_type {
+                    2 => t("Removable Disk"),
+                    4 => t("Network Drive"),
+                    5 => t("CD Drive"),
+                    _ => t("Local Disk"),
                 };
-                surface.draw_text(&subtitle, Rect::new(r.x + 62.0, r.y + 52.0, r.w - 72.0, 16.0).to_d2d(), TextStyle::Caption, p.text_secondary, core);
+                surface.draw_text(dtype, Rect::new(cx, r.y, type_w - 6.0, r.h).to_d2d(), TextStyle::Caption, p.text_secondary, core);
+                cx += type_w;
+                let total_txt = if d.total_bytes > 0 { format_size_exact(d.total_bytes) } else { String::new() };
+                surface.draw_text(&total_txt, Rect::new(cx, r.y, total_w - 6.0, r.h).to_d2d(), TextStyle::Caption, p.text_secondary, core);
+                cx += total_w;
+                let free_txt = if d.total_bytes > 0 { format_size_exact(d.free_bytes) } else { String::new() };
+                surface.draw_text(&free_txt, Rect::new(cx, r.y, free_w - 6.0, r.h).to_d2d(), TextStyle::Caption, p.text_secondary, core);
+                cx += free_w;
+                surface.draw_text(&d.file_system, Rect::new(cx, r.y, fs_w.min(60.0), r.h).to_d2d(), TextStyle::Caption, p.text_secondary, core);
+                if d.total_bytes > 0 && fs_w > 110.0 {
+                    let bar_w = (fs_w - 68.0).clamp(40.0, 96.0);
+                    let bar = Rect::new(cx + 58.0, r.y + 12.0, bar_w, 10.0);
+                    surface.fill_rounded_rect(bar.to_d2d(), 2.0, p.meter_track);
+                    if d.used_ratio >= 0.005 {
+                        let fill_col = if d.used_ratio > 0.90 { p.meter_warn } else { p.meter_fill };
+                        surface.fill_rounded_rect(Rect::new(bar.x, bar.y, bar.w * d.used_ratio.clamp(0.0, 1.0), bar.h).to_d2d(), 2.0, fill_col);
+                    }
+                }
+            } else {
+                surface.draw_shell_icon(&icon_key, true, Rect::new(r.x + 12.0, r.y + 16.0, 42.0, 42.0).to_d2d(), 1.0, core);
+                surface.draw_text(&d.display_name, Rect::new(r.x + 62.0, r.y + 12.0, r.w - 72.0, 20.0).to_d2d(), TextStyle::SemiBold, p.text_primary, core);
+
+                let bar = Rect::new(r.x + 62.0, r.y + 35.0, r.w - 74.0, 13.0);
+                surface.fill_rounded_rect(bar.to_d2d(), 2.0, p.meter_track);
+                if d.total_bytes > 0 {
+                    if d.used_ratio >= 0.005 {
+                        let fill_col = if d.used_ratio > 0.90 { p.meter_warn } else { p.meter_fill };
+                        surface.fill_rounded_rect(Rect::new(bar.x, bar.y, bar.w * d.used_ratio.clamp(0.0, 1.0), bar.h).to_d2d(), 2.0, fill_col);
+                    }
+                    let subtitle = if is_tr() {
+                        format!("{} boş / {} toplam", format_size_exact(d.free_bytes), format_size_exact(d.total_bytes))
+                    } else {
+                        format!("{} free of {}", format_size_exact(d.free_bytes), format_size_exact(d.total_bytes))
+                    };
+                    surface.draw_text(&subtitle, Rect::new(r.x + 62.0, r.y + 52.0, r.w - 72.0, 16.0).to_d2d(), TextStyle::Caption, p.text_secondary, core);
+                }
             }
         }
         let pcards = self.layout.portable_cards.clone();
@@ -4019,12 +4118,23 @@ impl ExplorerUi {
                 surface.fill_rounded_rect(r.to_d2d(), 5.0, p.hover_bg);
                 surface.stroke_rounded_rect(r.to_d2d(), 5.0, p.stroke_card, 1.0);
             }
-            let icon_r = Rect::new(r.x + 12.0, r.y + 16.0, 42.0, 42.0);
-            if !surface.draw_shell_thumbnail(Path::new(&pd.parsing_path), "", 64, icon_r.to_d2d(), 1.0, core) {
-                surface.draw_shell_icon("__THIS_PC__", true, icon_r.to_d2d(), 1.0, core);
+            if is_list {
+                let name_w = (r.w * 0.34).max(150.0);
+                let cx = r.x + 8.0;
+                let icon_r = Rect::new(cx, r.y + 7.0, 20.0, 20.0);
+                if !surface.draw_shell_thumbnail(Path::new(&pd.parsing_path), "", 32, icon_r.to_d2d(), 1.0, core) {
+                    surface.draw_shell_icon("__THIS_PC__", false, icon_r.to_d2d(), 1.0, core);
+                }
+                surface.draw_text(&pd.name, Rect::new(cx + 28.0, r.y, (name_w - 34.0).max(40.0), r.h).to_d2d(), TextStyle::Body, p.text_primary, core);
+                surface.draw_text(&pd.description, Rect::new(cx + name_w, r.y, (r.w - name_w - 16.0).max(80.0), r.h).to_d2d(), TextStyle::Caption, p.text_secondary, core);
+            } else {
+                let icon_r = Rect::new(r.x + 12.0, r.y + 16.0, 42.0, 42.0);
+                if !surface.draw_shell_thumbnail(Path::new(&pd.parsing_path), "", 64, icon_r.to_d2d(), 1.0, core) {
+                    surface.draw_shell_icon("__THIS_PC__", true, icon_r.to_d2d(), 1.0, core);
+                }
+                surface.draw_text(&pd.name, Rect::new(r.x + 62.0, r.y + 18.0, r.w - 72.0, 20.0).to_d2d(), TextStyle::SemiBold, p.text_primary, core);
+                surface.draw_text(&pd.description, Rect::new(r.x + 62.0, r.y + 40.0, r.w - 72.0, 16.0).to_d2d(), TextStyle::Caption, p.text_secondary, core);
             }
-            surface.draw_text(&pd.name, Rect::new(r.x + 62.0, r.y + 18.0, r.w - 72.0, 20.0).to_d2d(), TextStyle::SemiBold, p.text_primary, core);
-            surface.draw_text(&pd.description, Rect::new(r.x + 62.0, r.y + 40.0, r.w - 72.0, 16.0).to_d2d(), TextStyle::Caption, p.text_secondary, core);
         }
     }
 
@@ -4509,21 +4619,48 @@ impl ExplorerUi {
         } else {
             summary
         };
+        let summary = if let Some(msg) = &self.update_status_msg {
+            format!("{}  •  {}", summary, msg)
+        } else {
+            summary
+        };
 
         let text_w = (core.measure_text_width(&summary, TextStyle::Caption) + 12.0)
-            .min((sr.w - 220.0).max(80.0));
+            .min((sr.w - 250.0).max(80.0));
         surface.draw_text(&summary, Rect::new(14.0, sr.y, text_w, sr.h).to_d2d(), TextStyle::Caption, p.text_secondary, core);
 
         if let Some(branch) = &self.git_branch {
             let label = format!("git: {}", branch);
             let bw = (core.measure_text_width(&label, TextStyle::Caption) + 18.0).clamp(56.0, 180.0);
-            let bx = (14.0 + text_w + 10.0).min(sr.w - 80.0 - bw);
+            let bx = (14.0 + text_w + 10.0).min(sr.w - 110.0 - bw);
             if bx > 14.0 + text_w + 2.0 {
                 let br = Rect::new(bx, sr.y + 4.0, bw, sr.h - 8.0);
                 surface.fill_rounded_rect(br.to_d2d(), 10.0, p.accent_wash);
                 surface.stroke_rounded_rect(br.to_d2d(), 10.0, p.accent, 1.0);
                 surface.draw_text(&label, Rect::new(br.x + 9.0, br.y, br.w - 18.0, br.h).to_d2d(), TextStyle::Caption, p.accent, core);
             }
+        }
+
+        let ub = self.layout.status_update_btn;
+        if self.hover == HitTarget::StatusUpdateBtn || self.update_ready_version.is_some() {
+            surface.fill_rounded_rect(
+                ub.to_d2d(),
+                4.0,
+                if self.hover == HitTarget::StatusUpdateBtn { p.hover_bg } else { p.accent_wash },
+            );
+        }
+        let u_color = if self.update_ready_version.is_some() || self.update_checking {
+            p.accent
+        } else {
+            p.text_secondary
+        };
+        surface.draw_text(glyph::REFRESH, ub.to_d2d(), TextStyle::Glyph12, u_color, core);
+        if self.update_ready_version.is_some() {
+            surface.fill_rounded_rect(
+                Rect::new(ub.right() - 7.0, ub.y + 2.0, 5.0, 5.0).to_d2d(),
+                2.5,
+                p.accent,
+            );
         }
 
         let db = self.layout.status_details_btn;

@@ -27,11 +27,12 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW, GetClientRect,
-    GetMessageW, GetWindowLongPtrW, IsIconic, IsZoomed, LoadCursorW, PostQuitMessage, RegisterClassExW,
-    SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage,
-    CREATESTRUCTW, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, HICON, HTBOTTOM,
-    HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTMAXBUTTON, HTRIGHT, HTTOP,
-    HTTOPLEFT, HTTOPRIGHT, IDC_ARROW, IDC_SIZEWE, MSG, NCCALCSIZE_PARAMS, SC_MAXIMIZE, SC_RESTORE,
+    GetMessageW, GetWindowLongPtrW, IsIconic, IsZoomed, LoadCursorW, MessageBoxW, PostQuitMessage,
+    RegisterClassExW, SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, TranslateMessage, CREATESTRUCTW, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA,
+    HICON, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTMAXBUTTON,
+    HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IDC_ARROW, IDC_SIZEWE, IDYES, MB_ICONINFORMATION,
+    MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MSG, NCCALCSIZE_PARAMS, SC_MAXIMIZE, SC_RESTORE,
     SM_CXFRAME, SM_CXPADDEDBORDER, SM_CYFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, WA_INACTIVE, WM_ACTIVATE,
     WM_CHAR, WM_CLOSE, WM_COPYDATA, WM_DESTROY, WM_DPICHANGED, WM_KEYDOWN, WM_LBUTTONDBLCLK,
@@ -44,9 +45,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::background::{
-    spawn_async_search, spawn_folder_size, spawn_hash_calculation, spawn_startup_extras,
-    AsyncScanResult, DirWatcher, FileHashes, FolderSizeInfo, StartupExtras, WM_ASYNC_SCAN_DONE,
+    launch_staged_update_and_restart, spawn_async_search, spawn_folder_size,
+    spawn_hash_calculation, spawn_startup_extras, spawn_update_check, AsyncScanResult, DirWatcher,
+    FileHashes, FolderSizeInfo, StartupExtras, UpdateCheckOutcome, WM_ASYNC_SCAN_DONE,
     WM_DIR_CHANGED, WM_FOLDER_SIZE_DONE, WM_HASH_DONE, WM_STARTUP_EXTRAS_DONE,
+    WM_UPDATE_CHECK_DONE,
 };
 use crate::context_menu::{
     show_context_menu, ContextMenuAction, ContextMenuResult, ContextMenuTarget,
@@ -113,6 +116,7 @@ enum DeferredAction {
     OpenFolderOptions,
     OpenComputerManagement,
     OpenThisPcProperties,
+    PromptApplyUpdate { version: String, staged_dir: PathBuf },
     DeletePaths { paths: Vec<PathBuf>, permanent: bool },
     RecycleUndo(Vec<PathBuf>),
     MoveBack(Vec<(PathBuf, PathBuf)>),
@@ -144,6 +148,8 @@ pub struct WindowController {
     undo_stack: Vec<UndoOp>,
     redo_stack: Vec<UndoOp>,
     closed_tabs: Vec<Location>,
+    pending_update: Option<(String, PathBuf)>,
+    update_prompted: bool,
 }
 
 impl WindowController {
@@ -194,6 +200,8 @@ impl WindowController {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             closed_tabs: Vec::new(),
+            pending_update: None,
+            update_prompted: false,
         })
     }
 
@@ -336,6 +344,15 @@ impl WindowController {
                 let _ = SetFocus(Some(self.hwnd));
             }
             self.render();
+        }
+        if let Some((ver, dir)) = self.pending_update.clone() {
+            if !self.update_prompted {
+                self.update_prompted = true;
+                self.deferred.push(DeferredAction::PromptApplyUpdate {
+                    version: ver,
+                    staged_dir: dir,
+                });
+            }
         }
         self.maybe_scan_network();
     }
@@ -585,6 +602,16 @@ impl WindowController {
     }
 
     fn trigger_properties(&mut self) {
+        if matches!(self.ui.tab().location, Location::ThisPc) {
+            if let Some(i) = self.ui.selected_drive {
+                if let Some(d) = self.ui.drives.get(i) {
+                    self.deferred.push(DeferredAction::ShowProperties(d.root.clone()));
+                    return;
+                }
+            }
+            self.deferred.push(DeferredAction::OpenThisPcProperties);
+            return;
+        }
         let target = self
             .ui
             .tab()
@@ -1590,6 +1617,20 @@ impl WindowController {
             }
             HitTarget::StatusDetailsBtn => self.ui.set_view_mode(ViewMode::Details),
             HitTarget::StatusGridBtn => self.ui.set_view_mode(ViewMode::LargeIcons),
+            HitTarget::StatusUpdateBtn => {
+                if let Some((ver, dir)) = self.pending_update.clone() {
+                    self.update_prompted = true;
+                    self.deferred.push(DeferredAction::PromptApplyUpdate {
+                        version: ver,
+                        staged_dir: dir,
+                    });
+                } else if !self.ui.update_checking {
+                    self.ui.update_checking = true;
+                    self.ui.update_status_msg =
+                        Some(crate::i18n::t("Checking for updates...").to_string());
+                    spawn_update_check(self.hwnd, true);
+                }
+            }
             HitTarget::None | HitTarget::TitleBarDragArea => {}
         }
 
@@ -2566,6 +2607,56 @@ fn execute_deferred(
             DeferredAction::OpenFolderOptions => open_folder_options(hwnd),
             DeferredAction::OpenComputerManagement => open_computer_management(hwnd),
             DeferredAction::OpenThisPcProperties => open_this_pc_properties(hwnd),
+            DeferredAction::PromptApplyUpdate {
+                version,
+                staged_dir,
+            } => {
+                let (title, body) = if crate::i18n::is_tr() {
+                    (
+                        "Rustplorer Güncellemesi Hazır".to_string(),
+                        format!(
+                            "Rustplorer v{} indirildi ve kurulmaya hazır.\n\n\
+                             Güncellemeyi yüklemek için açık Rustplorer pencereleri kapatılıp yeniden başlatılacak.\n\n\
+                             Şimdi güncellensin mi?",
+                            version
+                        ),
+                    )
+                } else {
+                    (
+                        "Rustplorer Update Ready".to_string(),
+                        format!(
+                            "Rustplorer v{} has been downloaded and is ready to install.\n\n\
+                             Open Rustplorer windows will close and restart to apply the update.\n\n\
+                             Update now?",
+                            version
+                        ),
+                    )
+                };
+                let title_w: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+                let body_w: Vec<u16> = body.encode_utf16().chain(std::iter::once(0)).collect();
+                let resp = unsafe {
+                    MessageBoxW(
+                        Some(hwnd),
+                        windows::core::PCWSTR(body_w.as_ptr()),
+                        windows::core::PCWSTR(title_w.as_ptr()),
+                        MB_YESNO | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST,
+                    )
+                };
+                if resp == IDYES {
+                    let reopen_dir = ctrl_rc.try_borrow().ok().and_then(|c| {
+                        if c.standby_hidden {
+                            None
+                        } else {
+                            c.ui.tab().location.as_dir().map(|p| p.to_path_buf())
+                        }
+                    });
+                    if launch_staged_update_and_restart(&staged_dir, reopen_dir.as_deref()) {
+                        unsafe {
+                            let _ = DestroyWindow(hwnd);
+                        }
+                    }
+                }
+            }
             DeferredAction::DeletePaths { paths, permanent } => {
                 if delete_paths(hwnd, &paths, permanent) {
                     if let Ok(mut c) = ctrl_rc.try_borrow_mut() {
@@ -2837,6 +2928,7 @@ pub fn run(initial_location: Location, select_file: Option<PathBuf>, start_hidde
         if start_hidden {
             controller.borrow_mut().standby_hidden = true;
             spawn_startup_extras(hwnd);
+            spawn_update_check(hwnd, false);
         } else {
             let _ = ShowWindow(hwnd, SW_SHOW);
             let _ = SetFocus(Some(hwnd));
@@ -3372,6 +3464,58 @@ unsafe extern "system" fn main_wndproc(
                         c.ui.new_templates = extras.new_templates;
                     }
                     c.render();
+                }
+            }
+            LRESULT(0)
+        }
+        WM_UPDATE_CHECK_DONE => {
+            if lparam.0 != 0 {
+                let outcome = *Box::from_raw(lparam.0 as *mut UpdateCheckOutcome);
+                if let Ok(mut c) = cloned.try_borrow_mut() {
+                    match outcome {
+                        UpdateCheckOutcome::Ready {
+                            version,
+                            staged_dir,
+                            manual,
+                        } => {
+                            c.ui.update_checking = false;
+                            c.ui.update_ready_version = Some(version.clone());
+                            c.ui.update_status_msg = Some(format!(
+                                "{} (v{})",
+                                crate::i18n::t("Update ready"),
+                                version
+                            ));
+                            c.pending_update = Some((version.clone(), staged_dir.clone()));
+                            if !c.standby_hidden || manual {
+                                c.update_prompted = true;
+                                c.deferred.push(DeferredAction::PromptApplyUpdate {
+                                    version,
+                                    staged_dir,
+                                });
+                            }
+                            c.render();
+                            deferred = c.take_deferred();
+                        }
+                        UpdateCheckOutcome::UpToDate { current, manual } => {
+                            c.ui.update_checking = false;
+                            if manual {
+                                c.ui.update_status_msg = Some(format!(
+                                    "{} (v{})",
+                                    crate::i18n::t("Up to date"),
+                                    current
+                                ));
+                                c.render();
+                            }
+                        }
+                        UpdateCheckOutcome::Failed { manual } => {
+                            c.ui.update_checking = false;
+                            if manual {
+                                c.ui.update_status_msg =
+                                    Some(crate::i18n::t("Update check failed").to_string());
+                                c.render();
+                            }
+                        }
+                    }
                 }
             }
             LRESULT(0)

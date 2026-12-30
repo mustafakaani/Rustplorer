@@ -40,6 +40,7 @@ pub const WM_ASYNC_SCAN_DONE: u32 = WM_APP + 14;
 pub const WM_HASH_DONE: u32 = WM_APP + 15;
 pub const WM_FOLDER_SIZE_DONE: u32 = WM_APP + 16;
 pub const WM_STARTUP_EXTRAS_DONE: u32 = WM_APP + 17;
+pub const WM_UPDATE_CHECK_DONE: u32 = WM_APP + 21;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -580,4 +581,205 @@ pub fn detect_git_branch(dir: &Path) -> Option<String> {
         return None;
     }
     None
+}
+
+#[derive(Debug, Clone)]
+pub enum UpdateCheckOutcome {
+    Ready {
+        version: String,
+        staged_dir: PathBuf,
+        manual: bool,
+    },
+    UpToDate {
+        current: String,
+        manual: bool,
+    },
+    Failed {
+        manual: bool,
+    },
+}
+
+fn parse_semver(s: &str) -> Option<(u32, u32, u32)> {
+    let trimmed = s.trim().trim_start_matches(|c| c == 'v' || c == 'V');
+    let mut parts = trimmed.split('.');
+    let maj: u32 = parts.next()?.parse().ok()?;
+    let min: u32 = parts.next().unwrap_or("0").parse().ok()?;
+    let pat_raw = parts.next().unwrap_or("0");
+    let pat_num: String = pat_raw.chars().take_while(|c| c.is_ascii_digit()).collect();
+    let pat: u32 = pat_num.parse().unwrap_or(0);
+    Some((maj, min, pat))
+}
+
+fn ps_escape_single(s: &str) -> String {
+    s.replace('\'', "''")
+}
+
+/// Checks GitHub releases (`mustafakaani/Rustplorer`) in the background, downloads & extracts
+/// any newer release ZIP into `%TEMP%\Rustplorer_update\staging`, and posts `WM_UPDATE_CHECK_DONE`.
+pub fn spawn_update_check(hwnd: HWND, manual: bool) {
+    let hwnd_addr = hwnd.0 as usize;
+    thread::spawn(move || unsafe {
+        if !manual {
+            thread::sleep(Duration::from_secs(4));
+        }
+
+        let current_ver = env!("CARGO_PKG_VERSION");
+        let query_script = "$ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $r=Invoke-RestMethod -Uri 'https://api.github.com/repos/mustafakaani/Rustplorer/releases/latest' -Headers @{'User-Agent'='Rustplorer'} -TimeoutSec 15; $a=$r.assets | Where-Object { $_.name -like '*.zip' } | Select-Object -First 1; if ($r.tag_name -and $a.browser_download_url) { Write-Output ('TAG|' + $r.tag_name); Write-Output ('URL|' + $a.browser_download_url) }";
+
+        let out = Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                query_script,
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+
+        let outcome = match out {
+            Ok(o) if o.status.success() => {
+                let text = String::from_utf8_lossy(&o.stdout);
+                let mut tag: Option<String> = None;
+                let mut url: Option<String> = None;
+                for line in text.lines() {
+                    let l = line.trim();
+                    if let Some(t) = l.strip_prefix("TAG|") {
+                        tag = Some(t.trim().to_string());
+                    } else if let Some(u) = l.strip_prefix("URL|") {
+                        url = Some(u.trim().to_string());
+                    }
+                }
+                match (tag, url) {
+                    (Some(remote_tag), Some(dl_url)) => {
+                        let remote_ver = parse_semver(&remote_tag);
+                        let local_ver = parse_semver(current_ver);
+                        let is_newer = matches!((remote_ver, local_ver), (Some(r), Some(l)) if r > l);
+                        if !is_newer {
+                            UpdateCheckOutcome::UpToDate {
+                                current: current_ver.to_string(),
+                                manual,
+                            }
+                        } else {
+                            let base_dir = std::env::temp_dir().join("Rustplorer_update");
+                            let zip_path = base_dir.join("update.zip");
+                            let staged_dir = base_dir.join("staging");
+                            let _ = fs::remove_dir_all(&base_dir);
+                            let _ = fs::create_dir_all(&staged_dir);
+
+                            let dl_script = format!(
+                                "$ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -Uri '{}' -OutFile '{}' -Headers @{{'User-Agent'='Rustplorer'}} -TimeoutSec 60; Expand-Archive -Path '{}' -DestinationPath '{}' -Force",
+                                ps_escape_single(&dl_url),
+                                ps_escape_single(&zip_path.to_string_lossy()),
+                                ps_escape_single(&zip_path.to_string_lossy()),
+                                ps_escape_single(&staged_dir.to_string_lossy()),
+                            );
+
+                            let dl_res = Command::new("powershell.exe")
+                                .args([
+                                    "-NoProfile",
+                                    "-NonInteractive",
+                                    "-WindowStyle",
+                                    "Hidden",
+                                    "-Command",
+                                    &dl_script,
+                                ])
+                                .creation_flags(CREATE_NO_WINDOW)
+                                .output();
+
+                            if matches!(dl_res, Ok(ref d) if d.status.success())
+                                && staged_dir.join("Rustplorer.exe").is_file()
+                            {
+                                let clean_ver = remote_tag
+                                    .trim()
+                                    .trim_start_matches(|c| c == 'v' || c == 'V')
+                                    .to_string();
+                                UpdateCheckOutcome::Ready {
+                                    version: clean_ver,
+                                    staged_dir,
+                                    manual,
+                                }
+                            } else {
+                                UpdateCheckOutcome::Failed { manual }
+                            }
+                        }
+                    }
+                    _ => UpdateCheckOutcome::Failed { manual },
+                }
+            }
+            _ => UpdateCheckOutcome::Failed { manual },
+        };
+
+        let payload = Box::new(outcome);
+        let _ = PostMessageW(
+            Some(HWND(hwnd_addr as *mut _)),
+            WM_UPDATE_CHECK_DONE,
+            WPARAM(0),
+            LPARAM(Box::into_raw(payload) as isize),
+        );
+    });
+}
+
+/// Writes and launches a detached PowerShell script that waits for the current PID to exit,
+/// replaces the installed files from `staged_dir`, and restarts `Rustplorer.exe`.
+pub fn launch_staged_update_and_restart(staged_dir: &Path, reopen_dir: Option<&Path>) -> bool {
+    let Ok(exe_path) = std::env::current_exe() else {
+        return false;
+    };
+    let Some(install_dir) = exe_path.parent() else {
+        return false;
+    };
+    let pid = std::process::id();
+    let base_dir = std::env::temp_dir().join("Rustplorer_update");
+    let _ = fs::create_dir_all(&base_dir);
+    let script_path = base_dir.join("apply_update.ps1");
+
+    let start_line = if let Some(dir) = reopen_dir {
+        format!(
+            "Start-Process -FilePath '{}' -ArgumentList @('{}')",
+            ps_escape_single(&exe_path.to_string_lossy()),
+            ps_escape_single(&dir.to_string_lossy())
+        )
+    } else {
+        format!(
+            "Start-Process -FilePath '{}' -ArgumentList @('--background')",
+            ps_escape_single(&exe_path.to_string_lossy())
+        )
+    };
+
+    let script = format!(
+        "try {{ Wait-Process -Id {pid} -Timeout 12 -ErrorAction SilentlyContinue }} catch {{}}\r\n\
+         Start-Sleep -Milliseconds 350\r\n\
+         $staged = '{staged}'\r\n\
+         $dest = '{dest}'\r\n\
+         Copy-Item -Path (Join-Path $staged '*') -Destination $dest -Recurse -Force\r\n\
+         {start_line}\r\n\
+         Start-Sleep -Milliseconds 500\r\n\
+         Remove-Item -Path '{base}' -Recurse -Force -ErrorAction SilentlyContinue\r\n",
+        pid = pid,
+        staged = ps_escape_single(&staged_dir.to_string_lossy()),
+        dest = ps_escape_single(&install_dir.to_string_lossy()),
+        start_line = start_line,
+        base = ps_escape_single(&base_dir.to_string_lossy()),
+    );
+
+    if fs::write(&script_path, script).is_err() {
+        return false;
+    }
+
+    Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-WindowStyle",
+            "Hidden",
+            "-File",
+            &script_path.to_string_lossy(),
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .is_ok()
 }

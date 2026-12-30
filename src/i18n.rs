@@ -273,6 +273,10 @@ pub fn t(en: &'static str) -> &'static str {
         "Expand" => "Genişlet",
         "Collapse" => "Daralt",
         "Run as administrator" => "Yönetici olarak çalıştır",
+        "Checking for updates..." => "Güncellemeler kontrol ediliyor...",
+        "Up to date" => "Güncel",
+        "Update check failed" => "Güncelleme kontrol edilemedi",
+        "Update ready" => "Güncelleme hazır",
 
         _ => en,
     }
