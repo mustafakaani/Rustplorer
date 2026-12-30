@@ -2,7 +2,7 @@
 
 **Ultra-lightweight, native Windows 11 File Explorer replacement written 100% in pure Rust.**
 
-![Version](https://img.shields.io/badge/version-v1.0.3-0078D4?style=flat-square)
+![Version](https://img.shields.io/badge/version-v1.0.0-0078D4?style=flat-square)
 ![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D4?style=flat-square&logo=windows11)
 ![Language](https://img.shields.io/badge/language-Rust-DEA584?style=flat-square&logo=rust)
 ![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)
@@ -81,7 +81,7 @@ Measured live on the same folders (`Videos` and `Documents`) comparing **stock W
 
 ## Installation & Default Explorer Setup
 
-1. Download **`Rustplorer-v1.0.3-win64.zip`** from the [Releases](https://github.com/mustafakaani/Rustplorer/releases) page and extract it to a permanent folder.
+1. Download **`Rustplorer-v1.0.0-win64.zip`** from the [Releases](https://github.com/mustafakaani/Rustplorer/releases) page and extract it to a permanent folder.
 2. Run **`Rustplorer.exe`** directly to try it in standalone mode.
 3. *(Optional)* Double-click **`Set_Default_Explorer.bat`** to register Rustplorer as your default folder handler via HKCU COM `DelegateExecute`, take over the **pinned Taskbar File Explorer slot** (zero duplicate icon), route **Jump List pinned folders** and **`Win+E`** directly to Rustplorer, **migrate all your Windows Quick Access pinned folders**, **seamlessly close any open Windows Explorer window and reopen Rustplorer in the exact same folder**, and enable warm-standby autostart at sign-in.
 4. To revert folders, Jump Lists, the Taskbar slot, and **`Win+E`** back to stock Windows 11 File Explorer at any time, simply click the **`×` (Restore Windows Explorer)** button in the bottom-right status bar right next to the **Check for updates** button (no separate restore script needed!).
