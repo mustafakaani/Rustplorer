@@ -693,6 +693,8 @@ pub struct LayoutCache {
     pub max_btn: Rect,
     pub close_btn: Rect,
     pub tabs: Vec<(Rect, Rect)>,
+    pub tab_viewport: Rect,
+    pub tab_max_scroll: f32,
     pub new_tab_btn: Rect,
     pub tab_strip: Rect,
     pub nav_back: Rect,
@@ -843,6 +845,14 @@ pub struct ExplorerUi {
     pub tab_drag_start_x: f32,
     pub tab_drag_offset_x: f32,
 
+    pub tab_scroll_x: f32,
+    pub ensure_active_tab_visible: bool,
+    pub tab_pan_active: bool,
+    pub tab_pan_start_x: f32,
+    pub tab_pan_start_scroll: f32,
+    pub tab_pan_moved: bool,
+    pub tab_pan_click_idx: Option<usize>,
+
     pub resizing_sidebar: bool,
     pub resizing_col: Option<(usize, f32, f32)>,
     pub dragging_scrollbar: Option<(f32, f32)>,
@@ -953,6 +963,13 @@ impl ExplorerUi {
             tab_drag_index: None,
             tab_drag_start_x: 0.0,
             tab_drag_offset_x: 0.0,
+            tab_scroll_x: 0.0,
+            ensure_active_tab_visible: false,
+            tab_pan_active: false,
+            tab_pan_start_x: 0.0,
+            tab_pan_start_scroll: 0.0,
+            tab_pan_moved: false,
+            tab_pan_click_idx: None,
             resizing_sidebar: false,
             resizing_col: None,
             dragging_scrollbar: None,
@@ -979,6 +996,7 @@ impl ExplorerUi {
         let settings = self.explorer_settings;
         self.tabs.push(TabState::new(location, settings, &self.folder_views));
         self.active_tab = self.tabs.len() - 1;
+        self.ensure_active_tab_visible = true;
         self.search_input = TextInputState::new("");
         self.focused_input = FocusedInput::None;
         self.rename_index = None;
@@ -996,6 +1014,7 @@ impl ExplorerUi {
             } else if idx < self.active_tab {
                 self.active_tab -= 1;
             }
+            self.ensure_active_tab_visible = true;
             self.search_input = TextInputState::new(self.tab().search_query.clone());
             self.rename_index = None;
             self.dropdown = DropdownKind::None;
@@ -1006,6 +1025,7 @@ impl ExplorerUi {
     pub fn switch_tab(&mut self, idx: usize) {
         if idx < self.tabs.len() && idx != self.active_tab {
             self.active_tab = idx;
+            self.ensure_active_tab_visible = true;
             self.search_input = TextInputState::new(self.tab().search_query.clone());
             self.focused_input = FocusedInput::None;
             self.rename_index = None;
@@ -1071,6 +1091,11 @@ impl ExplorerUi {
         let settings = self.explorer_settings;
         self.tabs = vec![TabState::new(Location::Home, settings, &self.folder_views)];
         self.active_tab = 0;
+        self.tab_scroll_x = 0.0;
+        self.ensure_active_tab_visible = false;
+        self.tab_pan_active = false;
+        self.tab_pan_moved = false;
+        self.tab_pan_click_idx = None;
         self.dual_pane = false;
         self.quick_look = None;
         self.dropdown = DropdownKind::None;
@@ -1425,16 +1450,37 @@ impl ExplorerUi {
         l.min_btn = Rect::new(width - CAPTION_BTN_W * 3.0, 0.0, CAPTION_BTN_W, TAB_BAR_H);
 
         // Tab strip
-        let strip_right = l.min_btn.x - 42.0;
         let tab_start_x = 8.0;
-        let available = (strip_right - tab_start_x).max(80.0);
+        let viewport_right = (l.min_btn.x - 42.0).max(tab_start_x + 80.0);
+        let viewport_w = (viewport_right - tab_start_x).max(80.0);
+        l.tab_viewport = Rect::new(tab_start_x, 0.0, viewport_w, TAB_BAR_H);
+
+        let gap = 2.0;
         let tab_count = self.tabs.len().max(1) as f32;
-        let tab_w = (available / tab_count).clamp(78.0, 226.0);
+        let ideal_w = (viewport_w - gap * (tab_count - 1.0)) / tab_count;
+        let tab_w = ideal_w.clamp(112.0, 226.0);
+        let content_w = self.tabs.len() as f32 * tab_w
+            + (self.tabs.len().saturating_sub(1) as f32) * gap;
+        let max_scroll = (content_w - viewport_w).max(0.0);
+        l.tab_max_scroll = max_scroll;
+
+        self.tab_scroll_x = self.tab_scroll_x.clamp(0.0, max_scroll);
+        if self.ensure_active_tab_visible {
+            let a_left = self.active_tab as f32 * (tab_w + gap);
+            let a_right = a_left + tab_w;
+            if a_left < self.tab_scroll_x {
+                self.tab_scroll_x = a_left;
+            } else if a_right > self.tab_scroll_x + viewport_w {
+                self.tab_scroll_x = (a_right - viewport_w).min(max_scroll);
+            }
+            self.ensure_active_tab_visible = false;
+        }
+
         let tab_y = 6.0;
         let tab_h = TAB_BAR_H - 6.0;
 
         for i in 0..self.tabs.len() {
-            let mut tx = tab_start_x + i as f32 * (tab_w + 2.0);
+            let mut tx = tab_start_x + i as f32 * (tab_w + gap) - self.tab_scroll_x;
             if self.tab_drag_index == Some(i) {
                 tx += self.tab_drag_offset_x;
             }
@@ -1443,8 +1489,9 @@ impl ExplorerUi {
             l.tabs.push((rect, close_r));
         }
 
-        let new_tab_x = tab_start_x + self.tabs.len() as f32 * (tab_w + 2.0) + 4.0;
-        l.new_tab_btn = Rect::new(new_tab_x.min(l.min_btn.x - 36.0), tab_y + 2.0, 28.0, 28.0);
+        let new_tab_x = (tab_start_x + content_w - self.tab_scroll_x + 6.0)
+            .min(viewport_right + 6.0);
+        l.new_tab_btn = Rect::new(new_tab_x, tab_y + 2.0, 28.0, 28.0);
         l.tab_strip = Rect::new(0.0, 0.0, l.min_btn.x, TAB_BAR_H);
 
         // Navigation row
@@ -2356,12 +2403,14 @@ impl ExplorerUi {
         if l.new_tab_btn.contains(x, y) {
             return HitTarget::NewTabBtn;
         }
-        for (i, (tr, cr)) in l.tabs.iter().enumerate().rev() {
-            if cr.contains(x, y) {
-                return HitTarget::TabClose(i);
-            }
-            if tr.contains(x, y) {
-                return HitTarget::Tab(i);
+        if l.tab_viewport.contains(x, y) {
+            for (i, (tr, cr)) in l.tabs.iter().enumerate().rev() {
+                if cr.contains(x, y) {
+                    return HitTarget::TabClose(i);
+                }
+                if tr.contains(x, y) {
+                    return HitTarget::Tab(i);
+                }
             }
         }
         if l.tab_strip.contains(x, y) {
@@ -2633,26 +2682,21 @@ impl ExplorerUi {
             })
             .collect();
 
+        let vp = self.layout.tab_viewport;
+        surface.push_clip(Rect::new(vp.x - 2.0, 0.0, vp.w + 4.0, TAB_BAR_H).to_d2d());
         for pass_active in [false, true] {
             for (i, (tr, cr, title, loc, is_active)) in tabs_info.iter().enumerate() {
                 if *is_active != pass_active {
                     continue;
                 }
+                if tr.right() < vp.x - 4.0 || tr.x > vp.right() + 4.0 {
+                    continue;
+                }
                 let is_hover = self.hover == HitTarget::Tab(i) || self.hover == HitTarget::TabClose(i);
                 if *is_active {
                     let ext = Rect::new(tr.x, tr.y, tr.w, tr.h + 10.0);
-                    surface.push_clip(Rect::new(0.0, 0.0, self.layout.width, TAB_BAR_H).to_d2d());
                     surface.fill_rounded_rect(ext.to_d2d(), 8.0, p.active_tab_bg);
                     surface.stroke_rounded_rect(ext.to_d2d(), 8.0, p.divider, 1.0);
-                    surface.pop_clip();
-
-                    let w = self.layout.width;
-                    if tr.x > 0.0 {
-                        surface.draw_line(0.0, TAB_BAR_H + 0.5, tr.x, TAB_BAR_H + 0.5, p.stroke_card, 1.0);
-                    }
-                    if tr.right() < w {
-                        surface.draw_line(tr.right(), TAB_BAR_H + 0.5, w, TAB_BAR_H + 0.5, p.stroke_card, 1.0);
-                    }
                 } else if is_hover {
                     surface.fill_rounded_rect(
                         Rect::new(tr.x, tr.y + 2.0, tr.w, tr.h - 4.0).to_d2d(),
@@ -2697,8 +2741,25 @@ impl ExplorerUi {
                 }
             }
         }
+        surface.pop_clip();
 
-                let ntr = self.layout.new_tab_btn;
+        let w = self.layout.width;
+        if let Some((tr, _, _, _, _)) = tabs_info.get(self.active_tab) {
+            let vis_l = tr.x.clamp(vp.x, vp.right());
+            let vis_r = tr.right().clamp(vp.x, vp.right());
+            if vis_r > vis_l {
+                if vis_l > 0.0 {
+                    surface.draw_line(0.0, TAB_BAR_H + 0.5, vis_l, TAB_BAR_H + 0.5, p.stroke_card, 1.0);
+                }
+                if vis_r < w {
+                    surface.draw_line(vis_r, TAB_BAR_H + 0.5, w, TAB_BAR_H + 0.5, p.stroke_card, 1.0);
+                }
+            } else {
+                surface.draw_line(0.0, TAB_BAR_H + 0.5, w, TAB_BAR_H + 0.5, p.stroke_card, 1.0);
+            }
+        }
+
+        let ntr = self.layout.new_tab_btn;
         let nt_pressed = self.pressed == Some(HitTarget::NewTabBtn);
         if nt_pressed {
             surface.fill_rounded_rect(ntr.to_d2d(), 5.0, p.pressed_bg);

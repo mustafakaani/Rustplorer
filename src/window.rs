@@ -313,6 +313,7 @@ impl WindowController {
             if let Some(existing_idx) = self.ui.tabs.iter().position(|t| t.location == loc) {
                 if select_file.is_none() {
                     self.ui.active_tab = existing_idx;
+                    self.ui.ensure_active_tab_visible = true;
                 } else {
                     self.ui.new_tab(loc);
                 }
@@ -1024,6 +1025,19 @@ impl WindowController {
         let x = self.to_dip(x_px);
         let y = self.to_dip(y_px);
 
+        if self.ui.tab_pan_active {
+            let dx = x - self.ui.tab_pan_start_x;
+            if dx.abs() > 4.0 {
+                self.ui.tab_pan_moved = true;
+            }
+            if self.ui.tab_pan_moved {
+                self.ui.tab_scroll_x = (self.ui.tab_pan_start_scroll - dx)
+                    .clamp(0.0, self.ui.layout.tab_max_scroll);
+                self.render();
+            }
+            return;
+        }
+
         if let Some(drag_idx) = self.ui.tab_drag_index {
             self.ui.tab_drag_offset_x = x - self.ui.tab_drag_start_x;
             if let Some((cur_rect, _)) = self.ui.layout.tabs.get(drag_idx) {
@@ -1158,12 +1172,23 @@ impl WindowController {
                 }
             }
             HitTarget::Tab(i) => {
-                self.ui.switch_tab(i);
-                self.ui.tab_drag_index = Some(i);
-                self.ui.tab_drag_start_x = x;
-                self.ui.tab_drag_offset_x = 0.0;
-                unsafe {
-                    SetCapture(self.hwnd);
+                if self.ui.layout.tab_max_scroll > 0.5 {
+                    self.ui.tab_pan_active = true;
+                    self.ui.tab_pan_start_x = x;
+                    self.ui.tab_pan_start_scroll = self.ui.tab_scroll_x;
+                    self.ui.tab_pan_moved = false;
+                    self.ui.tab_pan_click_idx = Some(i);
+                    unsafe {
+                        SetCapture(self.hwnd);
+                    }
+                } else {
+                    self.ui.switch_tab(i);
+                    self.ui.tab_drag_index = Some(i);
+                    self.ui.tab_drag_start_x = x;
+                    self.ui.tab_drag_offset_x = 0.0;
+                    unsafe {
+                        SetCapture(self.hwnd);
+                    }
                 }
             }
             HitTarget::NewTabBtn => {
@@ -1572,6 +1597,17 @@ impl WindowController {
         let pressed = self.ui.pressed.take();
 
         self.pending_drag = None;
+        if self.ui.tab_pan_active {
+            let moved = self.ui.tab_pan_moved;
+            let click_idx = self.ui.tab_pan_click_idx.take();
+            self.ui.tab_pan_active = false;
+            self.ui.tab_pan_moved = false;
+            if !moved {
+                if let Some(i) = click_idx {
+                    self.ui.switch_tab(i);
+                }
+            }
+        }
         self.ui.tab_drag_index = None;
         self.ui.tab_drag_offset_x = 0.0;
         self.ui.resizing_sidebar = false;
@@ -3107,7 +3143,14 @@ unsafe extern "system" fn main_wndproc(
                     }
                     let mx = c.to_dip(pt.x as f32);
                     let my = c.to_dip(pt.y as f32);
-                    if c.ui.layout.sidebar_rect.contains(mx, my) {
+                    if c.ui.layout.tab_strip.contains(mx, my) {
+                        if c.ui.layout.tab_max_scroll > 0.0 {
+                            let step = -delta * 0.65;
+                            c.ui.tab_scroll_x = (c.ui.tab_scroll_x + step)
+                                .clamp(0.0, c.ui.layout.tab_max_scroll);
+                            c.render();
+                        }
+                    } else if c.ui.layout.sidebar_rect.contains(mx, my) {
                         let step = -delta * 0.45;
                         let max_sb = (c.ui.layout.sidebar_content_h
                             - c.ui.layout.sidebar_rect.h
