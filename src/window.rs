@@ -83,6 +83,7 @@ use crate::ui_components::{
 
 const TIMER_SCROLL: usize = 1;
 const TIMER_CARET: usize = 2;
+const TIMER_UPDATE_MSG: usize = 3;
 
 enum UndoOp {
     Rename { old_path: PathBuf, new_path: PathBuf },
@@ -3359,6 +3360,17 @@ unsafe extern "system" fn main_wndproc(
                         c.render();
                     }
                 }
+            } else if wparam.0 == TIMER_UPDATE_MSG {
+                let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(
+                    Some(hwnd),
+                    TIMER_UPDATE_MSG,
+                );
+                if let Ok(mut c) = cloned.try_borrow_mut() {
+                    if c.ui.update_ready_version.is_none() && !c.ui.update_checking {
+                        c.ui.update_status_msg = None;
+                        c.render();
+                    }
+                }
             }
             LRESULT(0)
         }
@@ -3504,6 +3516,7 @@ unsafe extern "system" fn main_wndproc(
                                     crate::i18n::t("Up to date"),
                                     current
                                 ));
+                                let _ = SetTimer(Some(hwnd), TIMER_UPDATE_MSG, 5000, None);
                                 c.render();
                             }
                         }
@@ -3512,6 +3525,7 @@ unsafe extern "system" fn main_wndproc(
                             if manual {
                                 c.ui.update_status_msg =
                                     Some(crate::i18n::t("Update check failed").to_string());
+                                let _ = SetTimer(Some(hwnd), TIMER_UPDATE_MSG, 5000, None);
                                 c.render();
                             }
                         }
