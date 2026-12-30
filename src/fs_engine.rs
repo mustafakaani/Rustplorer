@@ -255,6 +255,7 @@ pub fn location_view_key(loc: &Location) -> Option<String> {
             };
             Some(norm)
         }
+        Location::ThisPc => Some("__this_pc__".to_string()),
         Location::Gallery => Some("__gallery__".to_string()),
         Location::Tag(id) => Some(format!("__tag_{}__", id)),
         Location::NetworkHost(h) => Some(format!("__host_{}__", h.to_lowercase())),

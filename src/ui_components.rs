@@ -492,6 +492,8 @@ impl TabState {
         let saved_view = location_view_key(&location).and_then(|k| folder_views.get(&k).copied());
         let (sort_col, sort_order, default_view, group_by_date) = if is_gallery {
             (SortColumn::DateModified, SortOrder::Descending, ViewMode::LargeIcons, false)
+        } else if matches!(location, Location::ThisPc) {
+            (SortColumn::Name, SortOrder::Ascending, ViewMode::Tiles, false)
         } else if is_dl {
             (SortColumn::DateModified, SortOrder::Descending, ViewMode::Details, true)
         } else {
@@ -611,6 +613,11 @@ impl TabState {
             self.view_mode = saved_view.unwrap_or(ViewMode::LargeIcons);
             self.sort_col = SortColumn::DateModified;
             self.sort_order = SortOrder::Descending;
+            self.group_by_date = false;
+        } else if matches!(location, Location::ThisPc) {
+            self.view_mode = saved_view.unwrap_or(ViewMode::Tiles);
+            self.sort_col = SortColumn::Name;
+            self.sort_order = SortOrder::Ascending;
             self.group_by_date = false;
         } else if matches!(&location, Location::Directory(d) if is_downloads_dir(d)) {
             self.view_mode = saved_view.unwrap_or(ViewMode::Details);
