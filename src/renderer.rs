@@ -663,6 +663,7 @@ impl WindowSurface {
         }
     }
 
+    #[allow(dead_code)]
     pub fn clear_thumb_cache(&mut self) {
         self.thumb_cache.clear();
     }

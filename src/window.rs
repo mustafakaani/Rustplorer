@@ -155,6 +155,7 @@ pub struct WindowController {
     closed_tabs: Vec<Location>,
     pending_update: Option<(String, PathBuf)>,
     update_prompted: bool,
+    drag_hover_tab: Option<(usize, std::time::Instant)>,
 }
 
 impl WindowController {
@@ -218,6 +219,7 @@ impl WindowController {
             closed_tabs: Vec::new(),
             pending_update: None,
             update_prompted: false,
+            drag_hover_tab: None,
         })
     }
 
@@ -2697,6 +2699,24 @@ impl WindowController {
     fn resolve_drop_target(&self, x: f32, y: f32) -> Option<(PathBuf, Rect, String, bool)> {
         let hit = self.ui.hit_test(x, y);
         match hit {
+            HitTarget::Tab(i) | HitTarget::TabClose(i) => {
+                if let (Some(tab), Some((tab_rect, _))) =
+                    (self.ui.tabs.get(i), self.ui.layout.tabs.get(i))
+                {
+                    if tab_rect.w > 0.0 {
+                        if let Some(dir) = tab.location.as_dir() {
+                            return Some((dir.to_path_buf(), *tab_rect, tab.title.clone(), true));
+                        }
+                    }
+                }
+            }
+            HitTarget::BreadcrumbSegment(i) => {
+                if let Some((rect, label, loc)) = self.ui.layout.breadcrumbs.get(i) {
+                    if let Some(dir) = loc.as_dir() {
+                        return Some((dir.to_path_buf(), *rect, label.clone(), true));
+                    }
+                }
+            }
             HitTarget::FileItem(i) => {
                 if let Some(entry) = self.ui.tab().entries.get(i).filter(|e| e.is_dir) {
                     if let Some((_, rect)) = self.ui.layout.item_rects.iter().find(|(idx, _)| *idx == i) {
@@ -2786,6 +2806,24 @@ impl WindowController {
         }
         let x = self.to_dip(pt.x as f32);
         let y = self.to_dip(pt.y as f32);
+        match self.ui.hit_test(x, y) {
+            HitTarget::Tab(i) | HitTarget::TabClose(i) if i != self.ui.active_tab => {
+                if matches!(
+                    self.drag_hover_tab,
+                    Some((pi, since))
+                        if pi == i && since.elapsed() >= std::time::Duration::from_millis(450)
+                ) {
+                    self.ui.switch_tab(i);
+                    self.drag_hover_tab = None;
+                    self.maybe_scan_network();
+                } else if !matches!(self.drag_hover_tab, Some((pi, _)) if pi == i) {
+                    self.drag_hover_tab = Some((i, std::time::Instant::now()));
+                }
+            }
+            _ => {
+                self.drag_hover_tab = None;
+            }
+        }
         self.ui.drag_overlay = self.resolve_drop_target(x, y).map(
             |(_dest, target_rect, target_name, is_subfolder)| DragOverlay {
                 cursor_x: x,
@@ -2801,6 +2839,7 @@ impl WindowController {
 
     fn handle_drop_payload(&mut self, payload: DropPayload) {
         self.ui.drag_overlay = None;
+        self.drag_hover_tab = None;
         let mut pt = POINT {
             x: payload.screen_x,
             y: payload.screen_y,
@@ -3715,6 +3754,7 @@ unsafe extern "system" fn main_wndproc(
         }
         WM_EXPLORER_DRAG_LEAVE => {
             if let Ok(mut c) = cloned.try_borrow_mut() {
+                c.drag_hover_tab = None;
                 if c.ui.drag_overlay.take().is_some() {
                     c.render();
                 }
