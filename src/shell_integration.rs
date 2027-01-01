@@ -1051,6 +1051,30 @@ pub fn delete_recycle_bin_pidls(hwnd: HWND, abs_pidls: &[Vec<u8>]) {
     invoke_shell_pidls_verb(hwnd, abs_pidls, windows::core::s!("delete"), w!("delete"));
 }
 
+/// Resolves the target path of a Windows `.lnk` shortcut using COM `IShellLinkW` + `IPersistFile`.
+pub fn resolve_shortcut_target(lnk_path: &Path) -> Option<PathBuf> {
+    use windows::Win32::System::Com::{
+        CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ,
+    };
+    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        let pf: IPersistFile = link.cast().ok()?;
+        let wide = to_wide_null(&lnk_path.to_string_lossy());
+        pf.Load(PCWSTR(wide.as_ptr()), STGM_READ).ok()?;
+        let mut buf = [0u16; 1024];
+        link.GetPath(&mut buf, ptr::null_mut(), 0).ok()?;
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        let target = String::from_utf16_lossy(&buf[..len]);
+        if target.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(target))
+        }
+    }
+}
+
 pub fn show_native_shell_context_menu(hwnd: HWND, path: &Path, screen_x: i32, screen_y: i32) {
     unsafe {
         let wide = to_wide_null(&path.to_string_lossy());

@@ -35,6 +35,7 @@ pub enum ContextMenuTarget {
         is_dir: bool,
         is_pinned: bool,
         is_favorite: bool,
+        show_open_location: bool,
         tags: Vec<(u32, u32, String, bool)>,
     },
     Tag {
@@ -70,6 +71,7 @@ pub enum ContextMenuAction {
     Delete,
     Open,
     RunAsAdmin,
+    OpenFileLocation,
     OpenWith,
     OpenInNewTab,
     OpenInNewWindow,
@@ -388,7 +390,7 @@ fn build_menu_layout(target: &ContextMenuTarget, width: f32) -> (Vec<StripButton
     let mut rows = Vec::new();
 
     match target {
-        ContextMenuTarget::Item { path, is_dir, is_pinned, is_favorite, tags } => {
+        ContextMenuTarget::Item { path, is_dir, is_pinned, is_favorite, show_open_location, tags } => {
             let actions = [
                 (glyph::CUT, t("Cut"), ContextMenuAction::Cut),
                 (glyph::COPY, t("Copy"), ContextMenuAction::Copy),
@@ -452,7 +454,16 @@ fn build_menu_layout(target: &ContextMenuTarget, width: f32) -> (Vec<StripButton
             };
 
             add_item(&mut rows, &mut y, glyph::FOLDER, t("Open").into(), "Enter", ContextMenuAction::Open);
+            let is_lnk = !*is_dir
+                && path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.eq_ignore_ascii_case("lnk"))
+                    .unwrap_or(false);
             if *is_dir {
+                if *show_open_location {
+                    add_item(&mut rows, &mut y, glyph::FOLDER, t("Open file location").into(), "", ContextMenuAction::OpenFileLocation);
+                }
                 add_item(&mut rows, &mut y, glyph::ADD, t("Open in new tab").into(), "", ContextMenuAction::OpenInNewTab);
                 add_item(&mut rows, &mut y, glyph::NEW_WINDOW, t("Open in new window").into(), "", ContextMenuAction::OpenInNewWindow);
                 add_item(
@@ -482,6 +493,16 @@ fn build_menu_layout(target: &ContextMenuTarget, width: f32) -> (Vec<StripButton
                         t("Run as administrator").into(),
                         "",
                         ContextMenuAction::RunAsAdmin,
+                    );
+                }
+                if is_lnk || *show_open_location {
+                    add_item(
+                        &mut rows,
+                        &mut y,
+                        glyph::FOLDER,
+                        t("Open file location").into(),
+                        "",
+                        ContextMenuAction::OpenFileLocation,
                     );
                 }
                 add_item(&mut rows, &mut y, glyph::OPEN_WITH, t("Open with...").into(), "", ContextMenuAction::OpenWith);

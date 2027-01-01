@@ -69,8 +69,9 @@ use crate::shell_integration::{
     open_advanced_sharing_settings, open_computer_management, open_folder_options,
     open_in_terminal, open_in_vscode, open_network_and_sharing_center, open_path,
     open_shell_pidl, open_this_pc_properties, open_with_dialog,
-    paste_clipboard_files, restore_default_windows_explorer, restore_recycle_bin_pidls,
-    run_as_administrator, set_clipboard_files, set_clipboard_text, share_paths,
+    paste_clipboard_files, resolve_shortcut_target, restore_default_windows_explorer,
+    restore_recycle_bin_pidls, run_as_administrator, set_clipboard_files, set_clipboard_text,
+    share_paths,
     empty_recycle_bin, show_native_shell_context_menu, show_native_shell_context_menu_pidl,
     show_properties, start_ole_file_drag, DragHoverPayload, DropPayload,
     ExplorerDropTarget, WM_EXPLORER_DRAG_LEAVE, WM_EXPLORER_DRAG_OVER, WM_EXPLORER_DROP_FILES,
@@ -294,7 +295,7 @@ impl WindowController {
     fn enter_standby(&mut self) {
         self.dir_watcher.stop();
         self.ui.reset_for_standby();
-        self.surface.clear_thumb_cache();
+        self.surface.clear_icon_cache();
         self.standby_hidden = true;
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_HIDE);
@@ -880,6 +881,46 @@ impl WindowController {
                     self.deferred.push(DeferredAction::RunAsAdmin(path));
                 }
             }
+            ContextMenuAction::OpenFileLocation => {
+                if let ContextMenuTarget::Item { path, .. } = res.target {
+                    let is_lnk = path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .map(|e| e.eq_ignore_ascii_case("lnk"))
+                        .unwrap_or(false);
+                    let target = if is_lnk {
+                        resolve_shortcut_target(&path)
+                            .filter(|t| t.exists() || t.parent().map(|p| p.is_dir()).unwrap_or(false))
+                            .unwrap_or(path)
+                    } else {
+                        path
+                    };
+                    if let Some(parent) = target.parent().filter(|p| p.is_dir()) {
+                        self.ui.pane2_focused = false;
+                        self.ui.navigate_active(Location::Directory(parent.to_path_buf()));
+                        let pos = self
+                            .ui
+                            .tab()
+                            .entries
+                            .iter()
+                            .position(|e| e.path == target)
+                            .or_else(|| {
+                                let tgt_low = target.to_string_lossy().to_lowercase();
+                                self.ui
+                                    .tab()
+                                    .entries
+                                    .iter()
+                                    .position(|e| e.path.to_string_lossy().to_lowercase() == tgt_low)
+                            });
+                        if let Some(idx) = pos {
+                            self.ui.tab_mut().selected.clear();
+                            self.ui.tab_mut().selected.insert(idx);
+                            self.ui.tab_mut().focused_idx = Some(idx);
+                            self.ui.ensure_item_visible(idx);
+                        }
+                    }
+                }
+            }
             ContextMenuAction::OpenWith => {
                 if let ContextMenuTarget::Item { path, .. } = res.target {
                     self.deferred.push(DeferredAction::OpenWith(path));
@@ -1065,6 +1106,7 @@ impl WindowController {
             ContextMenuAction::NewTextFile => self.trigger_new_text_file(),
             ContextMenuAction::NewFromTemplate(idx) => self.trigger_new_from_template(idx),
             ContextMenuAction::Refresh => {
+                self.surface.clear_icon_cache();
                 self.ui.refresh_all();
                 self.ui.refresh_active_tab();
                 self.maybe_scan_network();
@@ -1321,6 +1363,7 @@ impl WindowController {
                 }
             }
             HitTarget::NavRefresh => {
+                self.surface.clear_icon_cache();
                 self.ui.refresh_all();
                 self.maybe_scan_network();
             }
@@ -1920,12 +1963,16 @@ impl WindowController {
                                 )
                             })
                             .collect();
+                        let show_open_location = !self.ui.tab().search_query.trim().is_empty()
+                            || !matches!(self.ui.tab().location, Location::Directory(_))
+                            || entry.path.parent() != self.ui.tab().location.as_dir();
                         self.deferred.push(DeferredAction::ShowAcrylicMenu {
                             target: ContextMenuTarget::Item {
                                 path: entry.path.clone(),
                                 is_dir: entry.is_dir,
                                 is_pinned,
                                 is_favorite,
+                                show_open_location,
                                 tags,
                             },
                             screen_x: pt.x,
@@ -1974,6 +2021,7 @@ impl WindowController {
                             is_dir,
                             is_pinned,
                             is_favorite: true,
+                            show_open_location: true,
                             tags,
                         },
                         screen_x: pt.x,
@@ -2013,12 +2061,18 @@ impl WindowController {
                                 )
                             })
                             .collect();
+                        let show_open_location = !matches!(
+                            self.ui.secondary_tab.location,
+                            Location::Directory(_)
+                        ) || entry.path.parent()
+                            != self.ui.secondary_tab.location.as_dir();
                         self.deferred.push(DeferredAction::ShowAcrylicMenu {
                             target: ContextMenuTarget::Item {
                                 path: entry.path.clone(),
                                 is_dir: entry.is_dir,
                                 is_pinned,
                                 is_favorite,
+                                show_open_location,
                                 tags,
                             },
                             screen_x: pt.x,
@@ -2106,6 +2160,7 @@ impl WindowController {
                             is_dir: true,
                             is_pinned: true,
                             is_favorite,
+                            show_open_location: false,
                             tags,
                         }
                     }),
@@ -2131,6 +2186,7 @@ impl WindowController {
                             is_dir: true,
                             is_pinned,
                             is_favorite,
+                            show_open_location: false,
                             tags,
                         }
                     }),
@@ -2156,6 +2212,7 @@ impl WindowController {
                             is_dir: true,
                             is_pinned,
                             is_favorite,
+                            show_open_location: false,
                             tags,
                         }
                     }),
@@ -2197,6 +2254,7 @@ impl WindowController {
                             is_dir: true,
                             is_pinned,
                             is_favorite,
+                            show_open_location: false,
                             tags,
                         })
                     }
@@ -2379,6 +2437,7 @@ impl WindowController {
             return true;
         }
         if vk == VK_F5.0 || (ctrl && vk == VK_R.0) {
+            self.surface.clear_icon_cache();
             self.ui.refresh_all();
             self.maybe_scan_network();
             self.render();
@@ -3687,6 +3746,7 @@ unsafe extern "system" fn main_wndproc(
         WM_DIR_CHANGED => {
             if let Ok(mut c) = cloned.try_borrow_mut() {
                 if c.ui.focused_input != FocusedInput::RenameBox && !c.ui.search_in_progress {
+                    c.surface.clear_icon_cache();
                     let s = c.ui.explorer_settings;
                     c.ui.tab_mut().refresh(s);
                     c.ui.folder_sizes.clear();

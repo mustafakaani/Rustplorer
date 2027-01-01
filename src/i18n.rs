@@ -290,6 +290,7 @@ pub fn t(en: &'static str) -> &'static str {
         "Restore default Windows Explorer" => "Varsayılan Windows Gezgini'ne dön",
         "Empty bin" => "Çöp kutusunu boşalt",
         "Restore items" => "Geri yükle",
+        "Open file location" => "Dosya konumunu aç",
 
         _ => en,
     }
